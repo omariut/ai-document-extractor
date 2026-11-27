@@ -5,6 +5,7 @@ import {
   documentParamsSchema,
   documentSummarySchema,
   healthResponseSchema,
+  reviewRequestSchema,
 } from "./index.js";
 
 describe("contracts", () => {
@@ -45,5 +46,30 @@ describe("document contracts", () => {
 
   it("rejects a non-uuid document id", () => {
     expect(documentParamsSchema.safeParse({ id: "doc-invoice-001" }).success).toBe(false);
+  });
+});
+
+describe("review contracts", () => {
+  it("parses an approve", () => {
+    expect(reviewRequestSchema.parse({ action: "approve" })).toEqual({ action: "approve" });
+  });
+
+  it("trims a correction and its note, storing a blank note as null", () => {
+    expect(reviewRequestSchema.parse({ action: "correct", value: " 1250.00 USD ", note: " typo " })).toEqual({
+      action: "correct",
+      value: "1250.00 USD",
+      note: "typo",
+    });
+    expect(reviewRequestSchema.parse({ action: "correct", value: "x", note: "  " })).toMatchObject({ note: null });
+    expect(reviewRequestSchema.parse({ action: "correct", value: "x" })).toMatchObject({ note: null });
+  });
+
+  it("requires a non-blank value on a correction", () => {
+    expect(reviewRequestSchema.safeParse({ action: "correct" }).success).toBe(false);
+    expect(reviewRequestSchema.safeParse({ action: "correct", value: "   " }).success).toBe(false);
+  });
+
+  it("rejects an unknown action", () => {
+    expect(reviewRequestSchema.safeParse({ action: "reject" }).success).toBe(false);
   });
 });

@@ -168,3 +168,25 @@ export type DocumentDetail = z.infer<typeof documentDetailSchema>;
 // ── Uploads ───────────────────────────────────────────────────────────────────
 export const uploadResponseSchema = z.object({ document: documentSummarySchema });
 export type UploadResponse = z.infer<typeof uploadResponseSchema>;
+
+// ── Reviews ───────────────────────────────────────────────────────────────────
+export const valueParamsSchema = z.object({ id: z.uuid() });
+
+/** Approve the extracted value, or correct it. Every request appends a review row. */
+export const reviewRequestSchema = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("approve") }),
+  z.object({
+    action: z.literal("correct"),
+    value: z.string().trim().min(1),
+    /** Blank notes are stored as null. */
+    note: z
+      .string()
+      .trim()
+      .optional()
+      .transform((n) => n || null),
+  }),
+]);
+export type ReviewRequest = z.infer<typeof reviewRequestSchema>;
+
+export const reviewResponseSchema = z.object({ review: reviewSchema });
+export type ReviewResponse = z.infer<typeof reviewResponseSchema>;
