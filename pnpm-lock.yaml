@@ -21,6 +21,9 @@ importers:
       '@extractor/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
+      '@extractor/core':
+        specifier: workspace:*
+        version: link:../../packages/core
       '@extractor/db':
         specifier: workspace:*
         version: link:../../packages/db

@@ -3,6 +3,8 @@ import Fastify, { type FastifyInstance } from "fastify";
 import type { HealthResponse } from "@extractor/contracts";
 import type { PrismaClient } from "@extractor/db";
 import { registerErrorHandlers } from "./errors.js";
+import { documentTypeRoutes } from "./routes/document-types.js";
+import { documentRoutes } from "./routes/documents.js";
 
 export const MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
 
@@ -22,6 +24,8 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   });
 
   app.get("/health", async (): Promise<HealthResponse> => ({ status: "ok" }));
+  void app.register(documentTypeRoutes, { prisma: deps.prisma });
+  void app.register(documentRoutes, { prisma: deps.prisma });
 
   return app;
 }
