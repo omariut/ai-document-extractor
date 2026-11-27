@@ -370,8 +370,8 @@ A retry, a crash recovery or a double-clicked retry can only ever produce one se
 | `GET /documents/:id?version=n` | Current version (or version `n`), status, error if failed, and values. Each value includes `field_key`, `label`, `data_type`, value, evidence and offsets, `gap_reason`, `change_kind`, derived review state, latest review, and the previous value and its review if changed. |
 | `GET /documents/:id/versions` | Version history with each version's extraction status. |
 | `GET /documents/:id/versions/:n/text` | Parsed text for highlighting. |
-| `POST /documents/:id/retry` | Retry a `failed` current version. `409` if the current version isn't failed. |
-| `POST /values/:id/review` | `{ action: 'approve' }` or `{ action: 'correct', value, note? }`. `value` is a non-empty string. Adds a new row; never edits one. `409` if the value isn't on the current version. |
+| `POST /documents/:id/retry` | Retry a `failed` current version → `202 { document }` (status `queued`). `409` if the current version isn't failed, `404` for an unknown document. |
+| `POST /values/:id/review` | `{ action: 'approve' }` or `{ action: 'correct', value, note? }` → `201 { review }`. `value` is a non-empty string (`400` otherwise). Adds a new row; never edits one. `409` if the value isn't on the current version, `404` for an unknown value. |
 | `GET /values/:id/history` | All reviews for the value plus its chain of earlier values across versions. |
 | `GET /documents/:id/progress` | `{ pending, approved, corrected, carriedOver, gaps }` for the current version. JSON keys are camelCase throughout. |
 
