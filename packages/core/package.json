@@ -15,9 +15,12 @@
     "lint": "eslint .",
     "test": "vitest run"
   },
-  "dependencies": { "zod": "^4" },
+  "dependencies": {
+    "zod": "^4"
+  },
   "devDependencies": {
     "@extractor/config": "workspace:*",
+    "@types/node": "^22",
     "eslint": "^9",
     "typescript": "^5",
     "vitest": "^5"
