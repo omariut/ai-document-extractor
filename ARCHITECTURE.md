@@ -371,7 +371,7 @@ A retry, a crash recovery or a double-clicked retry can only ever produce one se
 | `POST /documents/:id/retry` | Retry a `failed` current version. `409` if the current version isn't failed. |
 | `POST /values/:id/review` | `{ action: 'approve' }` or `{ action: 'correct', value, note? }`. `value` is a non-empty string. Adds a new row; never edits one. `409` if the value isn't on the current version. |
 | `GET /values/:id/history` | All reviews for the value plus its chain of earlier values across versions. |
-| `GET /documents/:id/progress` | `{ pending, approved, corrected, carried_over, gaps }` for the current version. |
+| `GET /documents/:id/progress` | `{ pending, approved, corrected, carriedOver, gaps }` for the current version. JSON keys are camelCase throughout. |
 
 **Document status** is the status of the current version's latest extraction: `queued | extracting | extracted | failed`.
 
