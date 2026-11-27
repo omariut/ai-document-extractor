@@ -1,5 +1,7 @@
 # CLAUDE.md
 
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
 Working notes for Claude Code in this repo. Keep this file short; the design lives in `ARCHITECTURE.md`.
 
 ## What this is
@@ -28,15 +30,24 @@ Take-home for Lomi Labs (brief: `README.md`, due **2026-11-28 23:59 UTC**). PDFs
 - `packages/db`: Prisma schema and migrations.
 - `packages/extraction`: PDF parsing, prompts, LLM client.
 - `packages/contracts`: zod schemas shared by api and web.
+- `packages/config`: shared tsconfig bases and ESLint config.
+
+Workspace packages are named `@extractor/<dir>` (e.g. `@extractor/core`).
 
 ## Commands
-<!-- Fill in as the scaffold lands; keep them accurate. -->
-- `docker compose up`: the full stack, with migrations and seed.
-- `pnpm turbo build | test | lint | typecheck`
+<!-- Keep these accurate as packages gain scripts. -->
+- `docker compose up`: the full stack, with migrations and seed. Web on :3000, API on :8000; Postgres on host :55432, Redis on host :56379.
+- `pnpm turbo build | test | lint | typecheck` (Turbo builds upstream packages and runs `db:generate` first).
+- One package: `pnpm turbo test --filter=@extractor/core`.
+- One test: `pnpm --filter @extractor/core exec vitest run src/index.test.ts -t "<name>"` (Vitest everywhere).
+- `pnpm test:integration`: Testcontainers suites (needs Docker, uncached). No package defines it yet.
+- Prisma client: `pnpm --filter @extractor/db db:generate` (output in `packages/db/src/generated`).
+- Running apps on the host (`pnpm dev`): copy `.env.example` to `.env`; it points at compose's Postgres/Redis host ports.
 
 ## Conventions
 - TypeScript strict. zod at every boundary (HTTP, LLM output, env).
 - Tricky SQL (claims, fenced commits, list and progress queries) is raw SQL through Prisma `$queryRaw`, not ORM `include` chains.
+- CHECK constraints, partial unique indexes and composite FKs are hand-written in the SQL migrations (`packages/db/prisma/migrations`), because Prisma's DSL can't express them. Edit the SQL, not just `schema.prisma`.
 - LLM: Anthropic, `claude-sonnet-5-5`, temperature 0, forced tool use. Tests use the fake provider and never call the real API.
 - Tests: unit tests for `packages/core`; integration tests with Testcontainers for coordination (duplicates, fencing, `FLUSHALL`, supersede, carry-over).
 
