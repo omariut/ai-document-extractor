@@ -1,5 +1,8 @@
-// Models arrive in the schema step. CHECK constraints, partial unique indexes and
-// composite FKs are written by hand in SQL migrations (Prisma's DSL can't express them).
+// Port of ARCHITECTURE.md §3.2.
+// Hand-written in SQL (prisma/migrations/*/migration.sql), because Prisma's DSL can't express them:
+//   - CHECKs on extracted_values and reviews
+//   - partial unique indexes one_success_per_version, one_active_per_version
+//   - partial index extractions_reconcile
 generator client {
   provider = "prisma-client"
   output   = "../src/generated/prisma"
@@ -7,4 +10,180 @@ generator client {
 
 datasource db {
   provider = "postgresql"
+}
+
+enum ExtractionStatus {
+  queued
+  extracting
+  extracted
+  failed
+  superseded
+
+  @@map("extraction_status")
+}
+
+enum ChangeKind {
+  new
+  unchanged
+  changed
+
+  @@map("change_kind")
+}
+
+enum ReviewAction {
+  approve
+  correct
+
+  @@map("review_action")
+}
+
+// ── Type definitions (data, seeded from fixtures/expected-fields.json) ──────────
+
+model DocumentType {
+  key         String   @id
+  name        String
+  description String?
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  fields    FieldDefinition[]
+  documents Document[]
+
+  @@map("document_types")
+}
+
+model FieldDefinition {
+  id           String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  documentType String    @map("document_type")
+  fieldKey     String    @map("field_key")
+  dataType     String    @map("data_type") // format hint only (§3.4)
+  label        String
+  hint         String?
+  position     Int
+  deprecatedAt DateTime? @map("deprecated_at") @db.Timestamptz(6)
+
+  type   DocumentType     @relation(fields: [documentType], references: [key], onDelete: Restrict)
+  values ExtractedValue[]
+
+  @@unique([documentType, fieldKey])
+  @@map("field_definitions")
+}
+
+// ── Documents & immutable versions ───────────────────────────────────────────
+
+model Document {
+  id               String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  externalId       String?  @unique @map("external_id")
+  documentType     String   @map("document_type")
+  title            String
+  currentVersionId String?  @unique @map("current_version_id") @db.Uuid
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  type           DocumentType      @relation(fields: [documentType], references: [key], onDelete: Restrict)
+  currentVersion DocumentVersion?  @relation("CurrentVersion", fields: [currentVersionId], references: [id], onDelete: Restrict)
+  versions       DocumentVersion[] @relation("Versions")
+
+  @@map("documents")
+}
+
+model DocumentVersion {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  documentId String   @map("document_id") @db.Uuid
+  versionNo  Int      @map("version_no")
+  pdf        Bytes
+  sha256     String
+  parsedText String?  @map("parsed_text") // written once by the worker
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  document    Document         @relation("Versions", fields: [documentId], references: [id], onDelete: Restrict)
+  currentOf   Document?        @relation("CurrentVersion")
+  extractions Extraction[]
+  values      ExtractedValue[]
+
+  @@unique([documentId, versionNo])
+  @@map("document_versions")
+}
+
+// ── Extraction attempts (the durable job record) ─────────────────────────────
+
+model Extraction {
+  id                String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  documentVersionId String           @map("document_version_id") @db.Uuid
+  status            ExtractionStatus @default(queued)
+  attempt           Int              @default(0) // also the fencing token
+  leaseOwner        String?          @map("lease_owner")
+  leaseExpiresAt    DateTime?        @map("lease_expires_at") @db.Timestamptz(6)
+  errorCode         String?          @map("error_code")
+  errorMessage      String?          @map("error_message")
+  createdAt         DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  startedAt         DateTime?        @map("started_at") @db.Timestamptz(6)
+  finishedAt        DateTime?        @map("finished_at") @db.Timestamptz(6)
+
+  version  DocumentVersion  @relation(fields: [documentVersionId], references: [id], onDelete: Restrict)
+  llmCalls LlmCall[]
+  values   ExtractedValue[]
+
+  @@map("extractions")
+}
+
+model LlmCall {
+  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  extractionId String   @map("extraction_id") @db.Uuid
+  attempt      Int
+  model        String
+  prompt       Json // system + user messages + tool schema
+  rawResponse  Json?    @map("raw_response") // null if the call itself failed
+  error        String?
+  inputTokens  Int?     @map("input_tokens")
+  outputTokens Int?     @map("output_tokens")
+  latencyMs    Int?     @map("latency_ms")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  extraction Extraction @relation(fields: [extractionId], references: [id], onDelete: Restrict)
+
+  @@map("llm_calls")
+}
+
+// ── Extracted values (one row per requested field, gaps included) ────────────
+
+model ExtractedValue {
+  id                String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  documentVersionId String     @map("document_version_id") @db.Uuid
+  extractionId      String     @map("extraction_id") @db.Uuid
+  fieldDefinitionId String     @map("field_definition_id") @db.Uuid
+  value             String? // trimmed LLM output; null = gap
+  evidence          String? // verbatim quote (kept on rejected gaps too)
+  evidenceStart     Int?       @map("evidence_start")
+  evidenceEnd       Int?       @map("evidence_end")
+  gapReason         String?    @map("gap_reason") // 'not_found' | 'evidence_not_in_text'
+  changeKind        ChangeKind @map("change_kind")
+  previousValueId   String?    @map("previous_value_id") @db.Uuid
+
+  version       DocumentVersion  @relation(fields: [documentVersionId], references: [id], onDelete: Restrict)
+  extraction    Extraction       @relation(fields: [extractionId], references: [id], onDelete: Restrict)
+  field         FieldDefinition  @relation(fields: [fieldDefinitionId], references: [id], onDelete: Restrict)
+  previousValue ExtractedValue?  @relation("PreviousValue", fields: [previousValueId], references: [id], onDelete: Restrict)
+  nextValues    ExtractedValue[] @relation("PreviousValue")
+  reviews       Review[]
+
+  @@unique([documentVersionId, fieldDefinitionId])
+  @@map("extracted_values")
+}
+
+// ── Reviews (append-only history; latest row per value is the current state) ─
+
+model Review {
+  id                  String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  valueId             String       @map("value_id") @db.Uuid
+  action              ReviewAction
+  correctedValue      String?      @map("corrected_value")
+  note                String?
+  carriedFromReviewId String?      @map("carried_from_review_id") @db.Uuid
+  createdAt           DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  value       ExtractedValue @relation(fields: [valueId], references: [id], onDelete: Restrict)
+  carriedFrom Review?        @relation("CarriedFrom", fields: [carriedFromReviewId], references: [id], onDelete: Restrict)
+  carriedTo   Review[]       @relation("CarriedFrom")
+
+  @@index([valueId, createdAt(sort: Desc)], map: "reviews_latest")
+  @@map("reviews")
 }

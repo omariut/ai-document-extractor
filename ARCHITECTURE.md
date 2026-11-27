@@ -104,7 +104,7 @@ CREATE TABLE documents (
   external_id         text UNIQUE,               -- 'doc-invoice-001' (seed key)
   document_type       text NOT NULL REFERENCES document_types(key),  -- fixed for life
   title               text NOT NULL,
-  current_version_id  uuid,                      -- FK added below
+  current_version_id  uuid UNIQUE,               -- FK added below; a version is current for at most one document
   created_at          timestamptz NOT NULL DEFAULT now()
 );
 

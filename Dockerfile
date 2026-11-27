@@ -33,9 +33,12 @@ USER node
 CMD ["node", "dist/main.js"]
 
 # 3b. Migrations need the Prisma CLI (a dev dependency), so run from the builder.
+#     turbo prune keeps only workspace packages, so the seed's fixtures are copied
+#     from the build context.
 FROM builder AS migrate
+COPY fixtures /repo/fixtures
 WORKDIR /repo/packages/db
-CMD ["sh", "-c", "pnpm prisma migrate deploy"]
+CMD ["sh", "-c", "pnpm prisma migrate deploy && node dist/seed.js"]
 
 # 3c. Web: static Vite build served by nginx, which also proxies /api.
 FROM nginx:1.29-alpine AS web
