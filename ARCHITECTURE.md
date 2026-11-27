@@ -119,6 +119,7 @@ CREATE TABLE document_versions (
   UNIQUE (document_id, version_no)
 );
 ALTER TABLE documents ADD FOREIGN KEY (current_version_id) REFERENCES document_versions(id);
+CREATE INDEX documents_keyset ON documents (created_at DESC, id DESC);  -- GET /documents keyset paging
 
 -- ── Extraction attempts (the durable job record) ─────────────────────────────
 CREATE TABLE extractions (
@@ -137,6 +138,7 @@ CREATE TABLE extractions (
 CREATE UNIQUE INDEX one_success_per_version ON extractions (document_version_id) WHERE status = 'extracted';
 CREATE UNIQUE INDEX one_active_per_version  ON extractions (document_version_id) WHERE status IN ('queued','extracting');
 CREATE INDEX extractions_reconcile ON extractions (status, lease_expires_at) WHERE status IN ('queued','extracting');
+CREATE INDEX extractions_latest    ON extractions (document_version_id, created_at DESC);  -- a version's status = its latest extraction
 
 CREATE TABLE llm_calls (
   id             uuid PRIMARY KEY DEFAULT gen_random_uuid(),
