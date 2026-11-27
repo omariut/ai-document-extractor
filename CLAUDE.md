@@ -40,7 +40,7 @@ Workspace packages are named `@extractor/<dir>` (e.g. `@extractor/core`).
 - `pnpm turbo build | test | lint | typecheck` (Turbo builds upstream packages and runs `db:generate` first).
 - One package: `pnpm turbo test --filter=@extractor/core`.
 - One test: `pnpm --filter @extractor/core exec vitest run src/index.test.ts -t "<name>"` (Vitest everywhere).
-- `pnpm test:integration`: Testcontainers suites (needs Docker, uncached). No package defines it yet.
+- `pnpm test:integration`: Testcontainers suites (needs Docker, uncached). `apps/api` runs `*.int.test.ts` against a migrated, seeded `postgres:17`; `pnpm test` excludes them.
 - Prisma client: `pnpm --filter @extractor/db db:generate` (output in `packages/db/src/generated`).
 - Running apps on the host (`pnpm dev`): copy `.env.example` to `.env`; it points at compose's Postgres/Redis host ports.
 
