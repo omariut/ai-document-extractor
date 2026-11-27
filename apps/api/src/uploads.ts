@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import type { FastifyRequest } from "fastify";
 import type { PrismaClient } from "@extractor/db";
 import { badRequest, notFound } from "./errors.js";
+import { lockDocument } from "./locks.js";
 
 export interface UploadForm {
   fields: Record<string, string>;
@@ -77,9 +78,7 @@ export async function createDocument(
  */
 export async function addVersion(prisma: PrismaClient, documentId: string, pdf: PdfBytes): Promise<void> {
   await prisma.$transaction(async (tx) => {
-    const locked = await tx.$queryRaw<{ id: string }[]>`
-      SELECT id FROM documents WHERE id = ${documentId}::uuid FOR UPDATE`;
-    if (locked.length === 0) throw notFound(`Document ${documentId} not found`);
+    if (!(await lockDocument(tx, documentId))) throw notFound(`Document ${documentId} not found`);
 
     await tx.$executeRaw`
       UPDATE extractions e

@@ -116,7 +116,7 @@ export interface SummaryWithCursor {
 }
 
 /** Status of a version = its latest extraction's status. */
-const latestExtraction = (versionId: Prisma.Sql) => Prisma.sql`
+export const latestExtraction = (versionId: Prisma.Sql) => Prisma.sql`
   SELECT e.status::text AS status, e.error_code, e.error_message
     FROM extractions e
    WHERE e.document_version_id = ${versionId}
