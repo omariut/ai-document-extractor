@@ -19,6 +19,7 @@ import {
   getValues,
   listDocuments,
 } from "../queries.js";
+import { retryExtraction } from "../retry.js";
 import { addVersion, createDocument, readUploadForm, requirePdf, titleFrom } from "../uploads.js";
 
 export const documentRoutes: FastifyPluginAsync<{ prisma: PrismaClient }> = async (
@@ -97,6 +98,14 @@ export const documentRoutes: FastifyPluginAsync<{ prisma: PrismaClient }> = asyn
     const { id } = documentParamsSchema.parse(request.params);
     const file = requirePdf(await readUploadForm(request));
     await addVersion(prisma, id, file.bytes);
+    return reply.status(202).send(await uploadResponse(id));
+  });
+
+  // Same 202 { document } shape as an upload; status is 'queued' again.
+  // TODO(worker step): enqueue { extractionId } to BullMQ after commit, best effort.
+  app.post("/documents/:id/retry", async (request, reply): Promise<UploadResponse> => {
+    const { id } = documentParamsSchema.parse(request.params);
+    await retryExtraction(prisma, id);
     return reply.status(202).send(await uploadResponse(id));
   });
 
