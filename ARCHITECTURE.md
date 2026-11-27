@@ -1,6 +1,6 @@
 # Architecture — AI Document Extractor
 
-PDFs go in, an LLM extracts typed values with verbatim evidence, and a person reviews every value. Revised versions carry over reviews whose evidence didn't change.
+PDFs go in, an LLM extracts values with verbatim evidence, and a person reviews every value. Revised versions carry over reviews whose evidence didn't change.
 
 **The core rule: Postgres is the only source of truth. Redis only delivers work.** Anything in Redis can be lost and rebuilt from Postgres.
 
@@ -17,8 +17,8 @@ apps/
   web/          Vite + React + TanStack Query, built and served by nginx.
 packages/
   core/         Pure domain logic, no I/O:
-                  - data-type registry (zod schema, normalizer, comparator per data type)
-                  - evidence validation, value-in-evidence check
+                  - data-type registry (format hint per data type, value comparator)
+                  - evidence validation
                   - carry-over matcher, value/document status derivation
   db/           Prisma schema, SQL migrations, client, seed (reads fixtures/)
   extraction/   PDF → text, prompt + tool-schema builder (from field_definitions),
@@ -29,7 +29,7 @@ packages/
 
 **Where the boundaries are, and why:**
 - **API and worker are separate apps.** They restart, scale and fail independently, which is what the restart and kill-container requirements test.
-- **`core` has no I/O.** The risky logic (evidence, carry-over, typing) is unit-tested in milliseconds.
+- **`core` has no I/O.** The risky logic (evidence, carry-over, value comparison) is unit-tested in milliseconds.
 - **`contracts` is shared** so the API and the UI can't drift apart.
 - **Nothing is split further.** More packages would add config, not clearer boundaries.
 
@@ -64,16 +64,16 @@ packages/
 ## 3. Schema
 
 ### 3.1 Design principle
-**Document types and their fields are data. Value shapes are schema.**
+**Document types and their fields are data. Values are text.**
 - **Data:** the open set (`invoice`, `lease`, `market_report`, …) lives in `document_types` and `field_definitions`. Adding a type or a field means inserting rows: no migration, no code change.
-- **Schema:** the closed set of data types (`string | date | money | number | percent`) maps to real typed columns, enforced with `CHECK` constraints.
+- **Values are stored as text** (`value`, `corrected_value`). `data_type` (`string | date | money | number | percent`) is a plain `text` label on the field definition. It tells the LLM which format to use and the UI how to display the value. It doesn't pick a column or drive any DB constraint.
+- **Why not typed columns:** an earlier draft had `value_text / value_number / value_currency / value_date`, a CHECK per data type and composite FKs to keep `data_type` consistent across three tables. That meant a lot of validation for something the brief doesn't need. Nothing in the brief requires typed storage, and the hallucination defense (verbatim evidence) works on text. The cost: carry-over compares normalized strings, not real numbers or dates (§3.4).
 - **Why not one table per type:** every value of every type is one row in one table, so a single `reviews` table can hold a real foreign key to every value. That's what gives a complete review history across versions. Per-type wide tables would need a migration per type and polymorphic review references.
 - **Measured cost of the extra joins:** detail page 0.08 ms, list page 0.7 ms, at both 10k and 1M documents (Postgres 17, `EXPLAIN ANALYZE`). See §11.
 
 ### 3.2 Tables
 
 ```sql
-CREATE TYPE field_data_type   AS ENUM ('string','date','money','number','percent');
 CREATE TYPE extraction_status AS ENUM ('queued','extracting','extracted','failed','superseded');
 CREATE TYPE change_kind       AS ENUM ('new','unchanged','changed');
 CREATE TYPE review_action     AS ENUM ('approve','correct');
@@ -90,13 +90,12 @@ CREATE TABLE field_definitions (
   id             uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   document_type  text NOT NULL REFERENCES document_types(key),
   field_key      text NOT NULL,                  -- 'total_amount'
-  data_type      field_data_type NOT NULL,
+  data_type      text NOT NULL,                  -- 'money': format hint for prompt + UI (zod-checked at seed)
   label          text NOT NULL,                  -- 'Total amount'
   hint           text,                           -- 'Final amount due, incl. tax'
   position       int  NOT NULL,
   deprecated_at  timestamptz,                    -- retire, never delete
-  UNIQUE (document_type, field_key),
-  UNIQUE (id, data_type)                         -- target of composite FKs
+  UNIQUE (document_type, field_key)
 );
 
 -- ── Documents & immutable versions ───────────────────────────────────────────
@@ -151,60 +150,38 @@ CREATE TABLE llm_calls (
   created_at     timestamptz NOT NULL DEFAULT now()
 );
 
--- ── Extracted values (typed, one row per requested field, gaps included) ─────
+-- ── Extracted values (one row per requested field, gaps included) ────────────
 CREATE TABLE extracted_values (
   id                   uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   document_version_id  uuid NOT NULL REFERENCES document_versions(id),
   extraction_id        uuid NOT NULL REFERENCES extractions(id),
-  field_definition_id  uuid NOT NULL,
-  data_type            field_data_type NOT NULL,
-  FOREIGN KEY (field_definition_id, data_type) REFERENCES field_definitions (id, data_type),
+  field_definition_id  uuid NOT NULL REFERENCES field_definitions(id),
 
-  value_text      text,
-  value_number    numeric(18,4),                 -- money amount | number | percent (6.4 = 6.4%)
-  value_currency  char(3),                       -- money only
-  value_date      date,
-  raw_value       text,                          -- what the LLM literally returned
+  value           text,                          -- as returned by the LLM, trimmed; null = gap
 
   evidence        text,                          -- verbatim quote (also kept on rejected gaps, for debugging)
   evidence_start  int,                           -- offsets into parsed_text, for highlighting
   evidence_end    int,
-  gap_reason      text,                          -- 'not_found' | 'evidence_not_in_text' | 'value_not_in_evidence' | 'invalid_value'
+  gap_reason      text,                          -- 'not_found' | 'evidence_not_in_text'
 
   change_kind        change_kind NOT NULL,
   previous_value_id  uuid REFERENCES extracted_values(id),
 
   UNIQUE (document_version_id, field_definition_id),
-  UNIQUE (id, data_type),                        -- target for reviews' composite FK
-  CHECK ( (gap_reason IS NOT NULL) = (
-            value_text IS NULL AND value_number IS NULL AND value_date IS NULL) ),
-  CHECK ( gap_reason IS NOT NULL OR CASE data_type
-            WHEN 'string'  THEN value_text   IS NOT NULL
-            WHEN 'date'    THEN value_date   IS NOT NULL
-            WHEN 'money'   THEN value_number IS NOT NULL AND value_currency IS NOT NULL
-            ELSE                value_number IS NOT NULL END ),
+  CHECK ( (gap_reason IS NOT NULL) = (value IS NULL) ),
   CHECK ( (change_kind = 'new') = (previous_value_id IS NULL) )
 );
 
 -- ── Reviews (append-only history; latest row per value is the current state) ─
 CREATE TABLE reviews (
   id                      uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  value_id                uuid NOT NULL,
-  data_type               field_data_type NOT NULL,
-  FOREIGN KEY (value_id, data_type) REFERENCES extracted_values (id, data_type),
+  value_id                uuid NOT NULL REFERENCES extracted_values(id),
   action                  review_action NOT NULL,
-  corrected_text          text,
-  corrected_number        numeric(18,4),
-  corrected_currency      char(3),
-  corrected_date          date,
+  corrected_value         text,
   note                    text,
   carried_from_review_id  uuid REFERENCES reviews(id),
   created_at              timestamptz NOT NULL DEFAULT now(),
-  CHECK ( action = 'approve' OR CASE data_type
-            WHEN 'string'  THEN corrected_text   IS NOT NULL
-            WHEN 'date'    THEN corrected_date   IS NOT NULL
-            WHEN 'money'   THEN corrected_number IS NOT NULL AND corrected_currency IS NOT NULL
-            ELSE                corrected_number IS NOT NULL END )
+  CHECK ( (action = 'correct') = (corrected_value IS NOT NULL) )
 );
 CREATE INDEX reviews_latest ON reviews (value_id, created_at DESC);
 ```
@@ -237,17 +214,23 @@ document ─1:N─► document_version ─1:N─► extraction ─1:N─► llm_
 - **Changing the field list:** a newly added field shows up on the next extraction as `change_kind = 'new'` and is pending. A deprecated field is no longer requested; old values and reviews stay valid.
 
 ### 3.4 The data-type registry (`packages/core`)
-One registry entry per data type, used by everything else:
+Values are text, so the registry only holds the format hint the prompt asks for. It's the one place data-type behaviour lives:
 
-| data_type | Stored in | LLM output (zod) | Normalize | Equality | Value-in-evidence check |
-|---|---|---|---|---|---|
-| string | `value_text` | string | trim, collapse whitespace | case-insensitive | value appears in evidence |
-| date | `value_date` | ISO `YYYY-MM-DD` | parse and validate | same date | evidence contains a date expression |
-| money | `value_number` + `value_currency` | `{amount, currency}` | decimal string, ISO-4217 | amount and currency equal | amount's digits appear in evidence |
-| number | `value_number` | number | decimal | equal | digits appear in evidence |
-| percent | `value_number` | number (6.4 = 6.4%) | decimal | equal | digits appear in evidence |
+| data_type | Format hint in the prompt | Example |
+|---|---|---|
+| string | as written in the document | `Acme Supplies Ltd.` |
+| date | ISO `YYYY-MM-DD` | `2026-03-01` |
+| money | amount with no symbols or separators, then the ISO-4217 code | `1250.00 USD` |
+| number | plain decimal | `12` |
+| percent | number without `%` (6.4 = 6.4%) | `6.4` |
 
-The LLM tool schema, the DB column mapping, correction validation and carry-over comparison all come from this one table. Adding a data type means one registry entry plus one migration (enum value and columns). That's rare and deliberate.
+**Value comparison (carry-over, §6)** works the same for every type: trim, collapse whitespace, lowercase, and strip currency symbols and thousands separators (`$`, `€`, `£`, `,`), then compare the strings. So `$1,250.00 USD` and `1250.00 usd` are equal.
+
+**Known limitation:** different spellings of the same value (`1250` vs `1250.00`, `March 1, 2026` vs `2026-03-01`) compare as *changed*. That only ever errs on the safe side, sending an extra value back for review, never carrying over a wrong approval. Temperature 0 and the format hints make it rare. The invoice v1→v2 acceptance test (§6) guards against it.
+
+Corrections are free text, so the reviewer can type any value. The UI pre-fills the input with the current value and shows the format hint as a placeholder.
+
+Adding a data type means one registry entry. No migration.
 
 ---
 
@@ -330,16 +313,14 @@ A retry, a crash recovery or a double-clicked retry can only ever produce one se
 - The user message contains the parsed text plus one entry per field: `field_key`, `label`, `hint`, and the expected format for its data type.
 - Model: Claude Sonnet 5.5, temperature 0, forced tool use.
 
-**Tool output:** for each field, `{ field_key, value | null, evidence | null, not_found_reason | null }`, validated with zod built from the registry.
+**Tool output:** for each field, `{ field_key, value | null, evidence | null, not_found_reason | null }`, validated with zod (`value` and `evidence` are strings).
 
 **Validation per field** (`packages/core`, pure functions), in order:
-1. The LLM returned no value → gap, `not_found`, using the LLM's own reason.
-2. The value doesn't parse for its data type → gap, `invalid_value`.
-3. **The evidence isn't verbatim in this version's `parsed_text`** → gap, `evidence_not_in_text`.
+1. The LLM returned no value or no evidence → gap, `not_found`, using the LLM's own reason.
+2. **The evidence isn't verbatim in this version's `parsed_text`** → gap, `evidence_not_in_text`.
    - The only normalization is collapsing whitespace runs. PDF line breaks are artifacts of text extraction, not content.
    - The match offsets are mapped back to the original text so the UI can highlight them.
-4. The value isn't supported by its evidence (registry check) → gap, `value_not_in_evidence`.
-5. Otherwise the value is stored normalized in its typed columns, with `raw_value` and the evidence offsets.
+3. Otherwise the value is stored as trimmed text, with the evidence offsets.
 
 ---
 
@@ -352,7 +333,7 @@ A retry, a crash recovery or a double-clicked retry can only ever produce one se
 | Baseline | New | Result |
 |---|---|---|
 | none (new field, or first version) | any | `change_kind='new'`, pending |
-| value | value, **equal** (registry comparator) **and the baseline's evidence still appears verbatim in the new text** | `unchanged`. If the baseline value had a review, it's copied as a new review with `carried_from_review_id` → **carried over** |
+| value | value, **equal** (normalized text comparison, §3.4) **and the baseline's evidence still appears verbatim in the new text** | `unchanged`. If the baseline value had a review, it's copied as a new review with `carried_from_review_id` → **carried over** |
 | value | anything else | `changed`, pending, with `previous_value_id` set so the UI can show the old value and its review |
 | gap | any | `changed` (or `unchanged` if both are gaps), always pending. With no evidence, "unchanged" can't be proven. |
 
@@ -384,11 +365,11 @@ A retry, a crash recovery or a double-clicked retry can only ever produce one se
 | `POST /documents` | multipart `type` + `file` → `202 { document }`. Unknown type → `400`. |
 | `POST /documents/:id/versions` | multipart `file` → `202`. Supersedes any in-flight extraction. |
 | `GET /documents` | List: type, title, current version, status, progress counts. Keyset paginated. |
-| `GET /documents/:id?version=n` | Current version (or version `n`), status, error if failed, and values. Each value includes `field_key`, `label`, `data_type`, typed value, evidence and offsets, `gap_reason`, `change_kind`, derived review state, latest review, and the previous value and its review if changed. |
+| `GET /documents/:id?version=n` | Current version (or version `n`), status, error if failed, and values. Each value includes `field_key`, `label`, `data_type`, value, evidence and offsets, `gap_reason`, `change_kind`, derived review state, latest review, and the previous value and its review if changed. |
 | `GET /documents/:id/versions` | Version history with each version's extraction status. |
 | `GET /documents/:id/versions/:n/text` | Parsed text for highlighting. |
 | `POST /documents/:id/retry` | Retry a `failed` current version. `409` if the current version isn't failed. |
-| `POST /values/:id/review` | `{ action: 'approve' }` or `{ action: 'correct', value, note? }`. `value` is validated against the field's data type. Adds a new row; never edits one. `409` if the value isn't on the current version. |
+| `POST /values/:id/review` | `{ action: 'approve' }` or `{ action: 'correct', value, note? }`. `value` is a non-empty string. Adds a new row; never edits one. `409` if the value isn't on the current version. |
 | `GET /values/:id/history` | All reviews for the value plus its chain of earlier values across versions. |
 | `GET /documents/:id/progress` | `{ pending, approved, corrected, carried_over, gaps }` for the current version. |
 
@@ -412,7 +393,7 @@ A retry, a crash recovery or a double-clicked retry can only ever produce one se
    2. Pending values.
    3. Gaps, with their reasons.
 3. **Done section** (collapsed): approved, corrected and carried-over values. Carried-over values have a badge with a link to the original review.
-4. **Each row** shows the label, the typed value (or the corrected value with the original struck through), the evidence quote, and Approve / Correct buttons. Correct opens an input that matches the data type (date picker, amount + currency, number, text) plus an optional note.
+4. **Each row** shows the label, the value (or the corrected value with the original struck through), the evidence quote, and Approve / Correct buttons. Correct opens a text input, pre-filled with the current value and showing the data type's format hint, plus an optional note.
 5. **Side pane:** the parsed text of *that* version, with the selected value's evidence highlighted using its offsets.
 
 ---
@@ -420,8 +401,8 @@ A retry, a crash recovery or a double-clicked retry can only ever produce one se
 ## 9. Tests, in order of what's most likely to break
 
 1. **`core` unit tests (Vitest):**
-   - Registry normalizers and comparators for each data type.
-   - Evidence validation: whitespace collapsing, a hallucinated quote becomes a gap, a value missing from its evidence becomes a gap.
+   - Value comparison: whitespace, case, currency symbols and thousands separators.
+   - Evidence validation: whitespace collapsing, a hallucinated quote becomes a gap.
    - Carry-over matrix (§6), including the real invoice v1/v2 parsed text → exactly 2 changed values.
 2. **Integration tests** (Testcontainers Postgres + Redis, fake LLM):
    - A duplicate job delivery produces one set of values.
@@ -432,7 +413,6 @@ A retry, a crash recovery or a double-clicked retry can only ever produce one se
    - Supersede during extraction.
    - Reviews carry over with the right links.
    - A review on an old version returns `409`.
-   - Each typed `CHECK` constraint rejects a value of the wrong shape.
 3. **`scripts/chaos.sh`:** against the running compose stack, upload v2, kill the worker, `FLUSHALL`, restart, and assert the documents settle.
 
 ---
@@ -442,7 +422,7 @@ A retry, a crash recovery or a double-clicked retry can only ever produce one se
 **Build order:**
 1. Monorepo, compose stack, Turbo pipeline.
 2. Schema, migrations and seed.
-3. Data-type registry and evidence validation, with tests.
+3. Format-hint registry, value comparison and evidence validation, with tests.
 4. Upload, claim and commit path.
 5. Reconciler.
 6. Carry-over and supersede.
@@ -453,6 +433,8 @@ A retry, a crash recovery or a double-clicked retry can only ever produce one se
 
 **Cut on purpose:**
 - Auth and multiple users.
+- Typed value storage. Values and corrections are text, and `data_type` is just a format hint (§3.1, §3.4). Next step: typed columns or a parsed shadow column, if cross-document numeric queries or stricter correction validation are ever needed.
+- Checking that the value appears in its evidence, and parsing values per type. The required defense, verbatim evidence, stays.
 - Rendering the PDF itself (the parsed text is shown instead).
 - SSE.
 - OCR (the fixtures have real text layers).

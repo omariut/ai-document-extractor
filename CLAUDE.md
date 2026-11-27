@@ -47,7 +47,7 @@ Workspace packages are named `@extractor/<dir>` (e.g. `@extractor/core`).
 ## Conventions
 - TypeScript strict. zod at every boundary (HTTP, LLM output, env).
 - Tricky SQL (claims, fenced commits, list and progress queries) is raw SQL through Prisma `$queryRaw`, not ORM `include` chains.
-- CHECK constraints, partial unique indexes and composite FKs are hand-written in the SQL migrations (`packages/db/prisma/migrations`), because Prisma's DSL can't express them. Edit the SQL, not just `schema.prisma`.
+- CHECK constraints and partial unique indexes are hand-written in the SQL migrations (`packages/db/prisma/migrations`), because Prisma's DSL can't express them. Edit the SQL, not just `schema.prisma`.
 - LLM: Anthropic, `claude-sonnet-5-5`, temperature 0, forced tool use. Tests use the fake provider and never call the real API.
 - Tests: unit tests for `packages/core`; integration tests with Testcontainers for coordination (duplicates, fencing, `FLUSHALL`, supersede, carry-over).
 
