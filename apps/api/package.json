@@ -1,0 +1,26 @@
+{
+  "name": "@extractor/api",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "dev": "tsx watch src/main.ts",
+    "start": "node dist/main.js",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@extractor/contracts": "workspace:*",
+    "fastify": "^5",
+    "zod": "^4"
+  },
+  "devDependencies": {
+    "@extractor/config": "workspace:*",
+    "eslint": "^9",
+    "tsx": "^4",
+    "typescript": "^5",
+    "vitest": "^5"
+  }
+}
