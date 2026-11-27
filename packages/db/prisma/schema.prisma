@@ -82,6 +82,7 @@ model Document {
   currentVersion DocumentVersion?  @relation("CurrentVersion", fields: [currentVersionId], references: [id], onDelete: Restrict)
   versions       DocumentVersion[] @relation("Versions")
 
+  @@index([createdAt(sort: Desc), id(sort: Desc)], map: "documents_keyset") // GET /documents keyset paging
   @@map("documents")
 }
 
@@ -122,6 +123,7 @@ model Extraction {
   llmCalls LlmCall[]
   values   ExtractedValue[]
 
+  @@index([documentVersionId, createdAt(sort: Desc)], map: "extractions_latest") // latest extraction per version
   @@map("extractions")
 }
 

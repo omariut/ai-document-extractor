@@ -119,6 +119,7 @@ CREATE TABLE document_versions (
   UNIQUE (document_id, version_no)
 );
 ALTER TABLE documents ADD FOREIGN KEY (current_version_id) REFERENCES document_versions(id);
+CREATE INDEX documents_keyset ON documents (created_at DESC, id DESC);  -- GET /documents keyset paging
 
 -- ── Extraction attempts (the durable job record) ─────────────────────────────
 CREATE TABLE extractions (
@@ -137,6 +138,7 @@ CREATE TABLE extractions (
 CREATE UNIQUE INDEX one_success_per_version ON extractions (document_version_id) WHERE status = 'extracted';
 CREATE UNIQUE INDEX one_active_per_version  ON extractions (document_version_id) WHERE status IN ('queued','extracting');
 CREATE INDEX extractions_reconcile ON extractions (status, lease_expires_at) WHERE status IN ('queued','extracting');
+CREATE INDEX extractions_latest    ON extractions (document_version_id, created_at DESC);  -- a version's status = its latest extraction
 
 CREATE TABLE llm_calls (
   id             uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -362,7 +364,7 @@ A retry, a crash recovery or a double-clicked retry can only ever produce one se
 | Method & path | Purpose |
 |---|---|
 | `GET /document-types` | Types and their active field definitions (for the upload form and the UI). |
-| `POST /documents` | multipart `type` + `file` → `202 { document }`. Unknown type → `400`. |
+| `POST /documents` | multipart `type` + `file` (+ optional `title`, defaulting to the file name) → `202 { document }`. Unknown type, missing file or a non-PDF → `400`. |
 | `POST /documents/:id/versions` | multipart `file` → `202`. Supersedes any in-flight extraction. |
 | `GET /documents` | List: type, title, current version, status, progress counts. Keyset paginated. |
 | `GET /documents/:id?version=n` | Current version (or version `n`), status, error if failed, and values. Each value includes `field_key`, `label`, `data_type`, value, evidence and offsets, `gap_reason`, `change_kind`, derived review state, latest review, and the previous value and its review if changed. |
@@ -371,7 +373,7 @@ A retry, a crash recovery or a double-clicked retry can only ever produce one se
 | `POST /documents/:id/retry` | Retry a `failed` current version. `409` if the current version isn't failed. |
 | `POST /values/:id/review` | `{ action: 'approve' }` or `{ action: 'correct', value, note? }`. `value` is a non-empty string. Adds a new row; never edits one. `409` if the value isn't on the current version. |
 | `GET /values/:id/history` | All reviews for the value plus its chain of earlier values across versions. |
-| `GET /documents/:id/progress` | `{ pending, approved, corrected, carried_over, gaps }` for the current version. |
+| `GET /documents/:id/progress` | `{ pending, approved, corrected, carriedOver, gaps }` for the current version. JSON keys are camelCase throughout. |
 
 **Document status** is the status of the current version's latest extraction: `queued | extracting | extracted | failed`.
 

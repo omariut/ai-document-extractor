@@ -5,21 +5,27 @@
   "type": "module",
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
-    "dev": "tsx watch src/main.ts",
+    "dev": "tsx watch --env-file-if-exists=../../.env src/main.ts",
     "start": "node dist/main.js",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:integration": "vitest run -c vitest.integration.config.ts"
   },
   "dependencies": {
     "@extractor/contracts": "workspace:*",
+    "@extractor/core": "workspace:*",
+    "@extractor/db": "workspace:*",
+    "@fastify/multipart": "^10.1.9",
     "fastify": "^5",
     "zod": "^4"
   },
   "devDependencies": {
     "@extractor/config": "workspace:*",
+    "@testcontainers/postgresql": "^12.2.2",
     "@types/node": "^22",
     "eslint": "^9",
+    "testcontainers": "^12.2.2",
     "tsx": "^4",
     "typescript": "^5",
     "vitest": "^5"
