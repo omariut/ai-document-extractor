@@ -1,0 +1,52 @@
+# CLAUDE.md
+
+Working notes for Claude Code in this repo. Keep this file short; the design lives in `ARCHITECTURE.md`.
+
+## What this is
+Take-home for Lomi Labs (brief: `README.md`, due **2026-11-28 23:59 UTC**). PDFs → LLM extraction with verbatim evidence → human review → re-extraction with review carry-over. Single user, no auth, no reviewer identity: keep it simple.
+
+## Read first
+- `README.md`: the brief. Requirements marked "we test them" are non-negotiable.
+- `ARCHITECTURE.md`: the agreed design (schema, coordination, carry-over, API, UI). If code and that doc disagree, fix one of them in the same PR.
+- `fixtures/`: sample PDFs, `documents.json` (seed v1 only), `expected-fields.json` (source for `field_definitions`).
+
+## Invariants: never break these
+1. **Postgres is the only source of truth.** Redis carries `{ extractionId }` jobs and nothing else. Never store values, statuses or results only in Redis.
+2. **Uploads never wait on parsing or the LLM.** The API commits rows, enqueues as a best effort, and returns `202`.
+3. **Values are written only in the fenced commit transaction** (`status='extracting' AND attempt=$myAttempt`, under the document-row lock). There's no other write path for `extracted_values`.
+4. **Versions are immutable.** Evidence validation and highlighting for version N use N's own `parsed_text`.
+5. **Evidence must appear verbatim** (whitespace-collapsed only) in that version's text. Otherwise the field is a gap with a reason. Never keep an unverified value, and never guess.
+6. **Reviews are append-only.** Never update or delete a review or an extracted value. Corrections are new review rows.
+7. **Document types and fields are data** (`document_types`, `field_definitions`). Never hard-code a field list or add a per-type table. Data-type behaviour lives only in the registry in `packages/core`.
+8. **Every LLM call's prompt and raw response is stored in `llm_calls`**, including failed calls.
+
+## Layout
+- `apps/api` (Fastify): HTTP only.
+- `apps/worker`: BullMQ consumer + reconciler.
+- `apps/web`: Vite + React.
+- `packages/core`: pure logic, no I/O.
+- `packages/db`: Prisma schema and migrations.
+- `packages/extraction`: PDF parsing, prompts, LLM client.
+- `packages/contracts`: zod schemas shared by api and web.
+
+## Commands
+<!-- Fill in as the scaffold lands; keep them accurate. -->
+- `docker compose up`: the full stack, with migrations and seed.
+- `pnpm turbo build | test | lint | typecheck`
+
+## Conventions
+- TypeScript strict. zod at every boundary (HTTP, LLM output, env).
+- Tricky SQL (claims, fenced commits, list and progress queries) is raw SQL through Prisma `$queryRaw`, not ORM `include` chains.
+- LLM: Anthropic, `claude-sonnet-5-5`, temperature 0, forced tool use. Tests use the fake provider and never call the real API.
+- Tests: unit tests for `packages/core`; integration tests with Testcontainers for coordination (duplicates, fencing, `FLUSHALL`, supersede, carry-over).
+
+## Git workflow
+- Never commit to `main`. One branch per **substantial** unit of work (e.g. a whole layer or feature, not a single file). Merge through PRs.
+- Push to `origin` (`omariut/ai-document-extractor`) and open PRs against its `main`. **Never** push or open PRs against `upstream` (Lomi-Labs).
+- Don't merge PRs; the user merges.
+- End commit messages with the `Co-Authored-By` trailer.
+
+## Working with the user
+- Give a clear verdict first, backed by evidence (benchmarks, `EXPLAIN ANALYZE`, tests). Concede where they're right.
+- When asked to focus on one area, change only that area.
+- Prefer minimal scope; don't add features nobody asked for. Document deliberate cuts in the README.

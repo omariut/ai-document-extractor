@@ -1,0 +1,98 @@
+# docker compose up  ->  web on http://localhost:3000, API on http://localhost:8000
+# Host ports are deliberately uncommon to avoid clashing with local services.
+
+x-app-env: &app-env
+  DATABASE_URL: postgres://app:app@postgres:5432/extractor
+  REDIS_URL: redis://redis:6379
+
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: app
+      POSTGRES_DB: extractor
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    ports:
+      - "55432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U app -d extractor"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  # Redis is disposable by design: no RDB/AOF persistence. Losing it must be harmless.
+  redis:
+    image: redis:8
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    ports:
+      - "56379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  migrate:
+    build:
+      context: .
+      target: migrate
+      args:
+        APP: "@extractor/db"
+    environment:
+      DATABASE_URL: postgres://app:app@postgres:5432/extractor
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  api:
+    build:
+      context: .
+      target: node-runtime
+      args:
+        APP: "@extractor/api"
+    environment:
+      <<: *app-env
+      PORT: "8000"
+    ports:
+      - "8000:8000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  worker:
+    build:
+      context: .
+      target: node-runtime
+      args:
+        APP: "@extractor/worker"
+    environment:
+      <<: *app-env
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    stop_grace_period: 10s
+
+  web:
+    build:
+      context: .
+      target: web
+      args:
+        APP: "@extractor/web"
+    ports:
+      - "3000:3000"
+    depends_on:
+      - api
+    restart: unless-stopped
+
+volumes:
+  pgdata:

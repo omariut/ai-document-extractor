@@ -1,0 +1,8 @@
+node_modules/
+dist/
+.turbo/
+coverage/
+.env
+*.log
+.DS_Store
+packages/db/src/generated/
