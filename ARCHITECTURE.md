@@ -364,7 +364,7 @@ A retry, a crash recovery or a double-clicked retry can only ever produce one se
 | Method & path | Purpose |
 |---|---|
 | `GET /document-types` | Types and their active field definitions (for the upload form and the UI). |
-| `POST /documents` | multipart `type` + `file` → `202 { document }`. Unknown type → `400`. |
+| `POST /documents` | multipart `type` + `file` (+ optional `title`, defaulting to the file name) → `202 { document }`. Unknown type, missing file or a non-PDF → `400`. |
 | `POST /documents/:id/versions` | multipart `file` → `202`. Supersedes any in-flight extraction. |
 | `GET /documents` | List: type, title, current version, status, progress counts. Keyset paginated. |
 | `GET /documents/:id?version=n` | Current version (or version `n`), status, error if failed, and values. Each value includes `field_key`, `label`, `data_type`, value, evidence and offsets, `gap_reason`, `change_kind`, derived review state, latest review, and the previous value and its review if changed. |
