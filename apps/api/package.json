@@ -13,6 +13,8 @@
   },
   "dependencies": {
     "@extractor/contracts": "workspace:*",
+    "@extractor/db": "workspace:*",
+    "@fastify/multipart": "^10.1.9",
     "fastify": "^5",
     "zod": "^4"
   },
