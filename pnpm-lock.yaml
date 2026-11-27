@@ -185,6 +185,9 @@ importers:
 
   packages/db:
     dependencies:
+      '@extractor/core':
+        specifier: workspace:*
+        version: link:../core
       '@prisma/adapter-pg':
         specifier: 7.10.1
         version: 7.10.1
@@ -194,6 +197,9 @@ importers:
       pg:
         specifier: ^8.23.1
         version: 8.23.1
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
     devDependencies:
       '@extractor/config':
         specifier: workspace:*
