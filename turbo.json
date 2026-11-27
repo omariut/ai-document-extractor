@@ -3,7 +3,8 @@
   "globalEnv": ["NODE_ENV"],
   "tasks": {
     "db:generate": {
-      "cache": false
+      "inputs": ["prisma/**", "prisma.config.ts"],
+      "outputs": ["src/generated/**"]
     },
     "build": {
       "dependsOn": ["^build", "db:generate"],
