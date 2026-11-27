@@ -5,10 +5,13 @@ import react from "@vitejs/plugin-react";
 // and forward to the API, so it is same-origin and needs no CORS.
 export default defineConfig({
   plugins: [react()],
+  preview: { port: 3000, strictPort: true },
   server: {
+    port: 3000,
+    strictPort: true,
     proxy: {
       "/api": {
-        target: process.env.API_URL ?? "http://localhost:3000",
+        target: process.env.API_URL ?? "http://localhost:8000",
         rewrite: (path) => path.replace(/^\/api/, ""),
       },
     },

@@ -1,4 +1,4 @@
-# docker compose up  ->  web on http://localhost:8080
+# docker compose up  ->  web on http://localhost:3000, API on http://localhost:8000
 # Host ports are deliberately uncommon to avoid clashing with local services.
 
 x-app-env: &app-env
@@ -55,9 +55,9 @@ services:
         APP: "@extractor/api"
     environment:
       <<: *app-env
-      PORT: "3000"
+      PORT: "8000"
     ports:
-      - "3001:3000"
+      - "8000:8000"
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -89,7 +89,7 @@ services:
       args:
         APP: "@extractor/web"
     ports:
-      - "8080:80"
+      - "3000:3000"
     depends_on:
       - api
     restart: unless-stopped
