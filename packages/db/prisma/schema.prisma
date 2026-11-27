@@ -1,0 +1,10 @@
+// Models arrive in the schema step. CHECK constraints, partial unique indexes and
+// composite FKs are written by hand in SQL migrations (Prisma's DSL can't express them).
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}

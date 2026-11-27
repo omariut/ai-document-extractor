@@ -1,0 +1,29 @@
+{
+  "name": "@extractor/db",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "db:generate": "prisma generate",
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@prisma/client": "7.10.1"
+  },
+  "devDependencies": {
+    "@extractor/config": "workspace:*",
+    "eslint": "^9",
+    "typescript": "^5",
+    "vitest": "^5",
+    "prisma": "7.10.1"
+  }
+}
