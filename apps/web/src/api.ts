@@ -47,7 +47,8 @@ export const api = {
   documentTypes: () => request(documentTypesResponseSchema, "/document-types"),
   // Single page: plenty for this app. Paging through nextCursor is a documented cut.
   documents: () => request(documentListResponseSchema, "/documents?limit=100"),
-  document: (id: string) => request(documentDetailSchema, `/documents/${id}`),
+  document: (id: string, version?: number) =>
+    request(documentDetailSchema, `/documents/${id}${version === undefined ? "" : `?version=${version}`}`),
   progress: (id: string) => request(progressSchema, `/documents/${id}/progress`),
 
   upload: (form: { type: string; file: File; title?: string }) => {

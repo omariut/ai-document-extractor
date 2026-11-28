@@ -9,7 +9,9 @@ export function pollInterval(statuses: readonly ExtractionStatus[] | undefined):
 }
 
 export interface ValueSections {
-  /** Pending values with an extracted value. */
+  /** Pending values whose value changed since the previous version (shown first). */
+  changed: ExtractedValue[];
+  /** Other pending values with an extracted value. */
   pending: ExtractedValue[];
   /** Pending gaps (no extracted value). */
   gaps: ExtractedValue[];
@@ -19,10 +21,11 @@ export interface ValueSections {
 
 /** Splits values into the detail page's sections, keeping the API's field order. */
 export function groupValues(values: readonly ExtractedValue[]): ValueSections {
-  const sections: ValueSections = { pending: [], gaps: [], done: [] };
+  const sections: ValueSections = { changed: [], pending: [], gaps: [], done: [] };
   for (const v of values) {
     if (v.reviewState !== "pending") sections.done.push(v);
     else if (v.value === null) sections.gaps.push(v);
+    else if (v.changeKind === "changed") sections.changed.push(v);
     else sections.pending.push(v);
   }
   return sections;
@@ -45,4 +48,15 @@ const GAP_REASONS: Record<NonNullable<ExtractedValue["gapReason"]>, string> = {
 
 export function gapReasonText(reason: ExtractedValue["gapReason"]): string {
   return reason ? GAP_REASONS[reason] : "No value";
+}
+
+/** A review in a few words: "approved" or "corrected to …". */
+export function reviewText(review: ExtractedValue["latestReview"]): string {
+  if (!review) return "not reviewed";
+  return review.action === "approve" ? "approved" : `corrected to “${review.correctedValue}”`;
+}
+
+/** Version numbers for the switcher, newest first (versions are numbered 1..current). */
+export function versionNumbers(current: number): number[] {
+  return Array.from({ length: current }, (_, i) => current - i);
 }

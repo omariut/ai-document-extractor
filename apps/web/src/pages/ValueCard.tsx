@@ -3,7 +3,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { api, type ReviewBody } from "../api";
 import { ErrorText } from "../components";
-import { gapReasonText } from "../logic";
+import { gapReasonText, reviewText } from "../logic";
 
 export function ValueCard({ value: v, editable }: { value: ExtractedValue; editable: boolean }) {
   const queryClient = useQueryClient();
@@ -31,14 +31,21 @@ export function ValueCard({ value: v, editable }: { value: ExtractedValue; edita
     if (draft.trim()) review.mutate({ action: "correct", value: draft.trim(), note: note.trim() || undefined });
   }
 
-  const corrected = v.reviewState === "corrected";
+  // A carried-over correction shows its corrected value too.
+  const corrected = v.latestReview?.action === "correct";
   const reviewNote = v.latestReview?.note;
+  const carried = v.reviewState === "carried_over";
 
   return (
     <article className={`card card-${v.reviewState}`}>
       <header>
         <strong>{v.label}</strong> <span className="muted">{v.dataType}</span>
-        {v.reviewState !== "pending" && <span className="state">{v.reviewState.replace("_", " ")}</span>}
+        {v.changeKind === "changed" && v.reviewState === "pending" && <span className="changed">changed</span>}
+        {v.reviewState !== "pending" && (
+          <span className={carried ? "state carried" : "state"}>
+            {carried ? `carried over · ${v.latestReview?.action === "correct" ? "corrected" : "approved"}` : v.reviewState}
+          </span>
+        )}
       </header>
 
       <div className="value">
@@ -59,6 +66,16 @@ export function ValueCard({ value: v, editable }: { value: ExtractedValue; edita
         </blockquote>
       )}
       {reviewNote && <p className="muted">Note: {reviewNote}</p>}
+      {carried && <p className="muted">Review kept from the previous version: the value and its quote are unchanged.</p>}
+
+      {v.changeKind === "changed" && v.previous && (
+        <div className="previous">
+          <span className="muted">Previous version: </span>
+          {v.previous.value ?? <span className="gap">no value</span>}
+          <span className="muted"> · {reviewText(v.previous.latestReview)}</span>
+          {v.previous.latestReview?.note && <span className="muted"> · Note: {v.previous.latestReview.note}</span>}
+        </div>
+      )}
 
       {editable && !correcting && (
         <div className="actions">
