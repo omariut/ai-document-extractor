@@ -145,8 +145,8 @@ document ─1:N─► document_version ─1:N─► extraction ─1:N─► llm_
 | Poll, stream or refresh? | **Poll every 2 s, only while a visible document is `queued` or `extracting`.** | Status changes a few times per document, for a single user. SSE would add pub/sub and reconnect logic for nothing. |
 | Where do retries live? | **Postgres.** BullMQ has `attempts: 1`; LangChain's built-in retries handle transient LLM errors inside the job. | One place owns retry state, and it survives a Redis flush. |
 | Reviews on an old version? | **Rejected with `409`.** Old versions stay readable. | Carry-over reads the baseline under a lock; allowing edits to it would race. |
-| LLM provider and model | Anthropic via LangChain, structured output; `LLM_MODEL` defaults to Claude Sonnet 5.5. | We already had a key. Haiku also scores 16/16 at ~13× lower cost (§8), so a deploy would set `LLM_MODEL=claude-haiku-5-5`. |
-| How do we know the extraction is good? | **An evaluator** (`pnpm eval`), even though the brief doesn't ask for one. It runs the fixtures through the real LLM and checks every field against expected values, gaps included (§8). | Any LLM feature needs evals. Without one, a prompt or model change is a guess. It's how we know Haiku is good enough (16/16 at ~13× lower cost). |
+| LLM provider and model | Anthropic via LangChain, structured output; `LLM_MODEL` defaults to Claude Sonnet 5.5. | We already had a key. Haiku also scored 16/16 at ~13× lower cost on our small eval (§8), so a deploy could set `LLM_MODEL=claude-haiku-5-5`, after a bigger eval. |
+| How do we know the extraction is good? | **An evaluator** (`pnpm eval`), even though the brief doesn't ask for one. It runs the fixtures through the real LLM and checks every field against expected values, gaps included (§8). | Any LLM feature needs evals. Without one, a prompt or model change is a guess. Ours is small (3 documents), so it's a smoke test for now, not proof of accuracy (§8). |
 | Hallucination defense | Evidence must appear verbatim (only whitespace collapsed) in that version's text, or the field becomes a gap with `evidence_not_in_text`. | Required by the brief, and cheap to check. |
 
 ---
@@ -192,7 +192,9 @@ Tests never call the real LLM; they use a fake provider.
 | Claude Sonnet 5.5 (default) | 16 / 16 | $0.0203 | 7.7 s |
 | Claude Haiku 5.5 | 16 / 16 | $0.0015 | 15.2 s |
 
-Both models are perfect on these fixtures, so the eval doesn't separate them yet; the fixtures are easy, one page each. Haiku is about 13× cheaper and about 2× slower.
+**Read this with care: 16/16 does not mean the models are perfect.** The eval has only 3 one-page documents and 16 fields, each run once. That's a smoke test, not a measure of accuracy. It shows the pipeline works end to end and that Haiku isn't obviously worse, but it can't separate the two models or predict how they do on longer, messier or scanned documents. With the deadline we didn't build a bigger set. The next step is more documents, harder cases (tables, multi-page, near-duplicate values) and several runs per model.
+
+Haiku was about 13× cheaper and about 2× slower in this run.
 
 ---
 
