@@ -113,6 +113,9 @@ importers:
 
   apps/worker:
     dependencies:
+      '@extractor/core':
+        specifier: workspace:*
+        version: link:../../packages/core
       '@extractor/db':
         specifier: workspace:*
         version: link:../../packages/db

@@ -1,6 +1,8 @@
 // The worker's SQL (ARCHITECTURE.md §4). Every write after the claim is fenced on
 // `status='extracting' AND attempt=$attempt`: a worker that lost its lease, or whose
 // extraction was superseded, can't change anything.
+import { randomUUID } from "node:crypto";
+import { matchCarryOver } from "@extractor/core";
 import { Prisma, type PrismaClient } from "@extractor/db";
 import type { ExtractedField, LlmCallRecord } from "@extractor/extraction";
 
@@ -92,15 +94,54 @@ export async function saveLlmCall(prisma: PrismaClient, fence: Fence, call: LlmC
   });
 }
 
+interface BaselineRow {
+  id: string;
+  fieldDefinitionId: string;
+  value: string | null;
+  evidence: string | null;
+  reviewId: string | null;
+  action: "approve" | "correct" | null;
+  correctedValue: string | null;
+  note: string | null;
+}
+
+/**
+ * The baseline's values (ARCHITECTURE.md §6): the latest earlier version of the
+ * document with an `extracted` extraction, so a superseded version is skipped.
+ * Each value comes with its latest review (null columns if none). Read under the
+ * document-row lock, so a review added while this version was extracting counts.
+ */
+function loadBaseline(tx: Prisma.TransactionClient, job: Job): Promise<BaselineRow[]> {
+  return tx.$queryRaw<BaselineRow[]>`
+    SELECT ev.id, ev.field_definition_id AS "fieldDefinitionId", ev.value, ev.evidence,
+           r.id AS "reviewId", r.action::text AS action, r.corrected_value AS "correctedValue", r.note
+      FROM extracted_values ev
+      LEFT JOIN LATERAL (
+        SELECT id, action, corrected_value, note FROM reviews
+         WHERE value_id = ev.id
+         ORDER BY created_at DESC, id DESC
+         LIMIT 1) r ON true
+     WHERE ev.document_version_id = (
+       SELECT v.id FROM document_versions v
+        WHERE v.document_id = ${job.documentId}::uuid
+          AND v.version_no < (SELECT version_no FROM document_versions WHERE id = ${job.versionId}::uuid)
+          AND EXISTS (SELECT 1 FROM extractions e WHERE e.document_version_id = v.id AND e.status = 'extracted')
+        ORDER BY v.version_no DESC
+        LIMIT 1)`;
+}
+
 /**
  * The only write path for extracted_values (CLAUDE.md invariant 3). Under the
  * document-row lock, so it serializes with uploads (supersede) and reviews.
+ * Runs carry-over against the baseline (§6): an unchanged value gets a copy of
+ * the baseline value's latest review, linked by carried_from_review_id.
  * Returns false when the fence failed: the result is dropped.
  */
 export async function commitValues(
   prisma: PrismaClient,
   fence: Fence,
   job: Job,
+  text: string,
   fieldIds: ReadonlyMap<string, string>,
   fields: readonly ExtractedField[],
 ): Promise<boolean> {
@@ -111,18 +152,39 @@ export async function commitValues(
        WHERE id = ${fence.extractionId}::uuid AND status = 'extracting' AND attempt = ${fence.attempt}`;
     if (won === 0) return false;
 
-    // No carry-over yet (§6): every value is 'new' with no previous value.
-    await tx.extractedValue.createMany({
-      data: fields.map((f) => ({
+    const baseline = new Map((await loadBaseline(tx, job)).map((b) => [b.fieldDefinitionId, b]));
+    const values: Prisma.ExtractedValueCreateManyInput[] = [];
+    const reviews: Prisma.ReviewCreateManyInput[] = [];
+
+    for (const f of fields) {
+      const fieldDefinitionId = fieldIds.get(f.fieldKey)!;
+      const base = baseline.get(fieldDefinitionId) ?? null;
+      const match = matchCarryOver(text, f, base);
+      const id = randomUUID();
+      values.push({
+        id,
         documentVersionId: job.versionId,
         extractionId: fence.extractionId,
-        fieldDefinitionId: fieldIds.get(f.fieldKey)!,
-        changeKind: "new" as const,
+        fieldDefinitionId,
+        changeKind: match.changeKind,
+        previousValueId: match.previousValueId,
         ...(f.kind === "value"
           ? { value: f.value, evidence: f.evidence, evidenceStart: f.evidenceStart, evidenceEnd: f.evidenceEnd }
           : { value: null, evidence: f.evidence, gapReason: f.gapReason }),
-      })),
-    });
+      });
+      if (match.carryReview && base?.reviewId && base.action) {
+        reviews.push({
+          valueId: id,
+          action: base.action,
+          correctedValue: base.correctedValue,
+          note: base.note,
+          carriedFromReviewId: base.reviewId,
+        });
+      }
+    }
+
+    await tx.extractedValue.createMany({ data: values });
+    if (reviews.length > 0) await tx.review.createMany({ data: reviews });
     return true;
   });
 }

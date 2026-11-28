@@ -13,6 +13,7 @@
     "test:integration": "vitest run -c vitest.integration.config.ts"
   },
   "dependencies": {
+    "@extractor/core": "workspace:*",
     "@extractor/db": "workspace:*",
     "@extractor/extraction": "workspace:*",
     "bullmq": "^6.7.10",
