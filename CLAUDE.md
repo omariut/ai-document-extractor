@@ -40,7 +40,7 @@ Workspace packages are named `@extractor/<dir>` (e.g. `@extractor/core`).
 - `pnpm turbo build | test | lint | typecheck` (Turbo builds upstream packages and runs `db:generate` first).
 - One package: `pnpm turbo test --filter=@extractor/core`.
 - One test: `pnpm --filter @extractor/core exec vitest run src/index.test.ts -t "<name>"` (Vitest everywhere).
-- `pnpm test:integration`: Testcontainers suites (needs Docker, uncached). `apps/api` runs `*.int.test.ts` against a migrated, seeded `postgres:17`; `pnpm test` excludes them.
+- `pnpm test:integration`: Testcontainers suites (needs Docker, uncached). `apps/api` and `apps/worker` run `*.int.test.ts` against a migrated, seeded `postgres:17` (the worker also gets `redis:8`); `pnpm test` excludes them.
 - Prisma client: `pnpm --filter @extractor/db db:generate` (output in `packages/db/src/generated`).
 - `pnpm --filter @extractor/extraction extract fixtures/documents/invoice-001.pdf invoice`: runs one PDF through the real LLM (needs `ANTHROPIC_API_KEY` in `.env`) and prints values, gaps, tokens and cost. Costs about $0.01 per run. With `LANGSMITH_TRACING=true` in `.env`, each run is traced to LangSmith.
 - `pnpm eval` (or `LLM_MODEL=claude-haiku-5-5 pnpm eval`): runs the 3 fixtures through the real LLM and scores them against `packages/extraction/eval/expected-values.json` (per-field pass/fail, tokens, cost, time). About $0.02 with Sonnet. Not part of CI.

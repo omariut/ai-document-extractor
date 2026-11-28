@@ -4,7 +4,7 @@
 import { inject } from "vitest";
 import type { FastifyInstance } from "fastify";
 import { createPrisma, type PrismaClient } from "@extractor/db";
-import { buildApp } from "../app.js";
+import { buildApp, type AppDeps } from "../app.js";
 
 export interface TestApp {
   app: FastifyInstance;
@@ -12,9 +12,9 @@ export interface TestApp {
   close(): Promise<void>;
 }
 
-export async function testApp(): Promise<TestApp> {
+export async function testApp(deps: Omit<AppDeps, "prisma"> = {}): Promise<TestApp> {
   const prisma = createPrisma(inject("databaseUrl"));
-  const app = buildApp({ prisma });
+  const app = buildApp({ prisma, ...deps });
   await app.ready();
   return {
     app,

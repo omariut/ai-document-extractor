@@ -2,6 +2,7 @@ import multipart from "@fastify/multipart";
 import Fastify, { type FastifyInstance } from "fastify";
 import type { HealthResponse } from "@extractor/contracts";
 import type { PrismaClient } from "@extractor/db";
+import { registerEnqueueAfterResponse, type Enqueue } from "./enqueue.js";
 import { registerErrorHandlers } from "./errors.js";
 import { documentTypeRoutes } from "./routes/document-types.js";
 import { documentRoutes } from "./routes/documents.js";
@@ -11,6 +12,8 @@ export const MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
 
 export interface AppDeps {
   prisma: PrismaClient;
+  /** Adds the BullMQ job for a committed extraction. Defaults to a no-op (tests, reconciler delivers). */
+  enqueue?: Enqueue;
   logger?: boolean;
 }
 
@@ -20,6 +23,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   const app = Fastify({ logger: deps.logger ?? false });
 
   registerErrorHandlers(app);
+  registerEnqueueAfterResponse(app, deps.enqueue ?? (async () => {}));
   void app.register(multipart, {
     limits: { files: 1, fileSize: MAX_UPLOAD_BYTES, fields: 5, fieldSize: 1024 },
   });

@@ -1,16 +1,29 @@
+import { createPrisma } from "@extractor/db";
+import { createAnthropicProvider } from "@extractor/extraction";
 import { loadEnv } from "./env.js";
+import { jsonLogger as log } from "./log.js";
+import { startWorker } from "./worker.js";
 
-loadEnv();
-console.log("worker started");
+const env = loadEnv();
+const prisma = createPrisma(env.DATABASE_URL);
+const worker = startWorker({
+  prisma,
+  redisUrl: env.REDIS_URL,
+  // Reads ANTHROPIC_API_KEY and LLM_MODEL per job; a missing key fails that extraction.
+  provider: () => createAnthropicProvider(process.env),
+  concurrency: env.WORKER_CONCURRENCY,
+  log,
+});
 
-// Placeholder until BullMQ + the reconciler land: keep the process alive.
-const keepAlive = setInterval(() => {}, 60_000);
-
-// Graceful shutdown: stop taking work, then exit. Leases make an abrupt kill safe too.
+// On `docker compose stop/restart`: stop taking jobs and let active ones finish,
+// then release the database pool. If the grace period runs out first, the lease
+// expires and the reconciler requeues the extraction.
 for (const signal of ["SIGTERM", "SIGINT"] as const) {
   process.once(signal, () => {
-    console.log(`worker shutting down (${signal})`);
-    clearInterval(keepAlive);
-    process.exit(0);
+    log.info("worker shutting down", { signal });
+    void worker
+      .stop()
+      .then(() => prisma.$disconnect())
+      .then(() => process.exit(0));
   });
 }

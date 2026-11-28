@@ -9,15 +9,23 @@
     "start": "node dist/main.js",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
-    "test": "vitest run --passWithNoTests"
+    "test": "vitest run --passWithNoTests",
+    "test:integration": "vitest run -c vitest.integration.config.ts"
   },
   "dependencies": {
+    "@extractor/db": "workspace:*",
+    "@extractor/extraction": "workspace:*",
+    "bullmq": "^6.7.10",
+    "ioredis": "^6.1.0",
     "zod": "^4"
   },
   "devDependencies": {
     "@extractor/config": "workspace:*",
+    "@langchain/core": "^1.5.1",
+    "@testcontainers/postgresql": "^12.2.2",
     "@types/node": "^22",
     "eslint": "^9",
+    "testcontainers": "^12.2.2",
     "tsx": "^4",
     "typescript": "^5",
     "vitest": "^5"

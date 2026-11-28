@@ -149,6 +149,7 @@ CREATE TABLE llm_calls (
   raw_response   jsonb,                          -- null if the call itself failed
   error          text,
   input_tokens   int, output_tokens int, latency_ms int,
+  cost_usd       numeric(12,6),                  -- null = model not in the price table
   created_at     timestamptz NOT NULL DEFAULT now()
 );
 
@@ -320,7 +321,7 @@ A retry, a crash recovery or a double-clicked retry can only ever produce one se
 
 **Before the call:** the parsed text must be non-empty (`no_text`, since scanned PDFs need OCR, a planned cut) and at most 100,000 characters (`text_too_long`). Over-long text fails instead of being cut, because cutting would turn fields in the dropped part into false "not found" gaps. A missing `ANTHROPIC_API_KEY` fails with `llm_not_configured`; a call error or an answer that doesn't fit the schema fails with `llm_error`.
 
-**Usage and cost:** every call records input and output tokens (LangChain's `usage_metadata`) and its cost in USD, from a price table by model in `packages/extraction`. An unknown model gets cost `null`, not a guess. The worker step adds a `cost_usd` column to `llm_calls`.
+**Usage and cost:** every call records input and output tokens (LangChain's `usage_metadata`) and its cost in USD, from a price table by model in `packages/extraction`. An unknown model gets cost `null`, not a guess. It's stored in `llm_calls.cost_usd`.
 
 **Tracing (optional):** with `LANGSMITH_TRACING=true` and `LANGSMITH_API_KEY`, LangChain sends every call to LangSmith (project `LANGSMITH_PROJECT`). Each trace is named `extract_fields:<type>`, tagged with the type and model, and carries the caller's metadata (the worker will pass `documentId`, `extractionId`, `attempt`). Traces include the document text. `llm_calls` stays the system of record; LangSmith is for inspection only.
 
