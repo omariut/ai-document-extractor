@@ -13,3 +13,5 @@ export * from "./generated/prisma/client.js";
 export function createPrisma(databaseUrl: string): PrismaClient {
   return new PrismaClient({ adapter: new PrismaPg({ connectionString: databaseUrl }) });
 }
+
+export { createPdfStore, sha256Of, type PdfStore } from "./pdf-store.js";

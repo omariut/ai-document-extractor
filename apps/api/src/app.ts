@@ -1,7 +1,7 @@
 import multipart from "@fastify/multipart";
 import Fastify, { type FastifyInstance } from "fastify";
 import type { HealthResponse } from "@extractor/contracts";
-import type { PrismaClient } from "@extractor/db";
+import type { PdfStore, PrismaClient } from "@extractor/db";
 import { registerEnqueueAfterResponse, type Enqueue } from "./enqueue.js";
 import { registerErrorHandlers } from "./errors.js";
 import { documentTypeRoutes } from "./routes/document-types.js";
@@ -12,6 +12,8 @@ export const MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
 
 export interface AppDeps {
   prisma: PrismaClient;
+  /** Where uploaded PDF bytes go (a Docker volume in compose). */
+  pdfs: PdfStore;
   /** Adds the BullMQ job for a committed extraction. Defaults to a no-op (tests, reconciler delivers). */
   enqueue?: Enqueue;
   logger?: boolean;
@@ -30,7 +32,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
 
   app.get("/health", async (): Promise<HealthResponse> => ({ status: "ok" }));
   void app.register(documentTypeRoutes, { prisma: deps.prisma });
-  void app.register(documentRoutes, { prisma: deps.prisma });
+  void app.register(documentRoutes, { prisma: deps.prisma, pdfs: deps.pdfs });
   void app.register(valueRoutes, { prisma: deps.prisma });
 
   return app;

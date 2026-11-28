@@ -96,7 +96,8 @@ document ─1:N─► document_version ─1:N─► extraction ─1:N─► llm_
 ```
 
 - **Document types and fields are data** (`document_types`, `field_definitions`, seeded from `fixtures/expected-fields.json`). A new type or field is a row insert, not a migration. All values of all types live in one `extracted_values` table, so `reviews` has one real foreign key and full history.
-- **Versions are immutable.** Each one keeps its own PDF and `parsed_text`. Evidence checks for version N always use N's text, even after N+1 exists.
+- **Versions are immutable.** Each one keeps its own PDF and `parsed_text`.
+- **PDFs live on a Docker volume, not in Postgres.** `document_versions.sha256` is the key; the file is written before the row commits, so a committed row always has its file. Bytes in the database would bloat backups, WAL and replicas as documents pile up. The store is a small interface (`put`/`get` in `packages/db/src/pdf-store.ts`), so moving to S3/GCS swaps one module. Evidence checks for version N always use N's text, even after N+1 exists.
 - **An extraction is the durable job record:** status, attempt counter (also the fencing token), lease, error. Its `llm_calls` keep every prompt and raw response, failures included, with tokens and cost.
 - **Every requested field gets a value row.** A gap is a row with `value = null` and a `gap_reason`, never a missing row.
 - **Reviews are append-only.** A correction is a new review row beside the value; the LLM's value is never changed. The UI shows `corrected ?? extracted`. Review state (`pending`, `approved`, `corrected`, `carried_over`) is derived from the latest review, never stored.
@@ -110,11 +111,11 @@ document ─1:N─► document_version ─1:N─► extraction ─1:N─► llm_
 
 | Postgres | Redis |
 |---|---|
-| Documents, versions, PDFs, parsed text | BullMQ job `{ extractionId }` |
+| Documents, versions (with each PDF's sha256), parsed text | BullMQ job `{ extractionId }` |
 | Extraction status, attempts, leases, errors | Delivery and worker concurrency |
 | Values, reviews, LLM prompts and responses | Nothing a user can see |
 
-1. **Upload:** one transaction inserts the version, makes it current, supersedes any in-flight extraction of an older version, and inserts a `queued` extraction. The API returns `202`, then enqueues (job id = extraction id) as a best effort. If Redis is down, the `queued` row is still there.
+1. **Upload:** the PDF is written to the `pdfs` Docker volume, named by its sha256. Then one transaction inserts the version, makes it current, supersedes any in-flight extraction of an older version, and inserts a `queued` extraction. The API returns `202`, then enqueues (job id = extraction id) as a best effort. If Redis is down, the `queued` row is still there.
 2. **Claim:** the worker moves the row to `extracting` with a 30 s lease and bumps `attempt`. If no row matches (duplicate delivery, superseded, already done), it drops the job. The lease is renewed every 10 s.
 3. **Extract:** parse the PDF (stored once), build the prompt from the field definitions, call the LLM, store the call in `llm_calls`, check each field's evidence.
 4. **Commit:** one transaction locks the document row, then sets `extracted` only `WHERE status='extracting' AND attempt=$myAttempt`. If that matches nothing (lease lost or superseded), the result is thrown away. Otherwise carry-over runs and the values are inserted. This is the only place values are written.
@@ -204,7 +205,7 @@ Haiku was about 13× cheaper and about 2× slower in this run.
 
 What would change:
 - **LLM throughput and cost.** 10k documents at ~10 s each is ~28 hours one at a time. Raise worker concurrency, use BullMQ's rate limiter for provider limits, track spend per document, and use Haiku.
-- **Storage.** Move PDFs to object storage (S3/GCS) and `parsed_text` to its own table.
+- **Storage.** Move PDFs from the Docker volume to object storage (S3/GCS), so api and worker can run on separate hosts; the keys stay the same. Move `parsed_text` to its own table.
 - **`llm_calls` grows fastest.** Partition by month and archive raw responses.
 - **Progress counts.** Keep the list query in raw SQL, or store counts on the version row.
 - **Search by field value** is the weak spot of one generic values table (~5 ms at 1M). If it becomes a feature, add per-type materialized views.

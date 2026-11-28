@@ -1,4 +1,4 @@
-import { createPrisma } from "@extractor/db";
+import { createPdfStore, createPrisma } from "@extractor/db";
 import { createAnthropicProvider } from "@extractor/extraction";
 import { loadEnv } from "./env.js";
 import { jsonLogger as log } from "./log.js";
@@ -8,6 +8,7 @@ const env = loadEnv();
 const prisma = createPrisma(env.DATABASE_URL);
 const worker = startWorker({
   prisma,
+  pdfs: createPdfStore(env.PDF_DIR),
   redisUrl: env.REDIS_URL,
   // Reads ANTHROPIC_API_KEY and LLM_MODEL per job; a missing key fails that extraction.
   provider: () => createAnthropicProvider(process.env),

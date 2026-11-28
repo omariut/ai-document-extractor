@@ -1,9 +1,12 @@
-import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import type { PrismaClient } from "@extractor/db";
+import { inject } from "vitest";
+import { createPdfStore, type PdfStore, type PrismaClient } from "@extractor/db";
 import { FakeChatModel, type FakeReply, type LlmProvider } from "@extractor/extraction";
 import type { BaseMessage } from "@langchain/core/messages";
 import type { ChatResult } from "@langchain/core/outputs";
+
+/** The suite's PdfStore: a temp dir made by global-setup (the seed writes there too). */
+export const testPdfs = (): PdfStore => createPdfStore(inject("pdfDir"));
 
 export const fixture = (name: string) =>
   readFile(new URL(`../../../../fixtures/documents/${name}`, import.meta.url));
@@ -20,13 +23,9 @@ export async function queuedDocument(
   const document = await prisma.document.create({
     data: { documentType: opts.type ?? "invoice", title: "worker test" },
   });
+  const sha256 = await testPdfs().put(pdf);
   const version = await prisma.documentVersion.create({
-    data: {
-      documentId: document.id,
-      versionNo: 1,
-      pdf: new Uint8Array(pdf),
-      sha256: createHash("sha256").update(pdf).digest("hex"),
-    },
+    data: { documentId: document.id, versionNo: 1, sha256 },
   });
   await prisma.document.update({ where: { id: document.id }, data: { currentVersionId: version.id } });
   const extraction = await prisma.extraction.create({
@@ -85,6 +84,7 @@ export async function newVersion(
   documentId: string,
   pdf: Buffer,
 ): Promise<{ versionId: string; extractionId: string }> {
+  const sha256 = await testPdfs().put(pdf);
   return prisma.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT id FROM documents WHERE id = ${documentId}::uuid FOR UPDATE`;
     await tx.$executeRaw`
@@ -94,12 +94,7 @@ export async function newVersion(
          AND e.status IN ('queued', 'extracting')`;
     const last = await tx.documentVersion.count({ where: { documentId } });
     const version = await tx.documentVersion.create({
-      data: {
-        documentId,
-        versionNo: last + 1,
-        pdf: new Uint8Array(pdf),
-        sha256: createHash("sha256").update(pdf).digest("hex"),
-      },
+      data: { documentId, versionNo: last + 1, sha256 },
     });
     await tx.document.update({ where: { id: documentId }, data: { currentVersionId: version.id } });
     const extraction = await tx.extraction.create({ data: { documentVersionId: version.id } });

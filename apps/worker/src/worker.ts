@@ -2,7 +2,7 @@
 // integration tests start exactly the same thing.
 import { hostname } from "node:os";
 import { randomUUID } from "node:crypto";
-import type { PrismaClient } from "@extractor/db";
+import type { PdfStore, PrismaClient } from "@extractor/db";
 import {
   createExtractionQueue,
   EXTRACTION_QUEUE,
@@ -19,6 +19,7 @@ import { reconcile, RECONCILE_EVERY_MS, type ReconcileResult } from "./reconcile
 
 export interface WorkerOptions {
   prisma: PrismaClient;
+  pdfs: PdfStore;
   redisUrl: string;
   provider: () => LlmProvider;
   log: Logger;
@@ -51,6 +52,7 @@ export function startWorker(opts: WorkerOptions): RunningWorker {
       await processExtraction(
         {
           prisma,
+          pdfs: opts.pdfs,
           provider: opts.provider,
           workerId,
           log,

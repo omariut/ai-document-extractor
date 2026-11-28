@@ -1,4 +1,4 @@
-import { createPrisma } from "@extractor/db";
+import { createPdfStore, createPrisma } from "@extractor/db";
 import { createExtractionQueue, enqueueExtraction, producerConnection } from "@extractor/extraction";
 import { buildApp } from "./app.js";
 import { loadEnv } from "./env.js";
@@ -6,7 +6,8 @@ import { loadEnv } from "./env.js";
 const env = loadEnv();
 const prisma = createPrisma(env.DATABASE_URL);
 const queue = createExtractionQueue(producerConnection(env.REDIS_URL));
-const app = buildApp({ prisma, enqueue: (id) => enqueueExtraction(queue, id), logger: true });
+const pdfs = createPdfStore(env.PDF_DIR);
+const app = buildApp({ prisma, pdfs, enqueue: (id) => enqueueExtraction(queue, id), logger: true });
 // Redis being down must not crash the API: uploads still commit, the reconciler delivers.
 queue.on("error", (error) => app.log.warn({ err: error }, "redis queue error"));
 
