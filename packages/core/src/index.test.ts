@@ -3,6 +3,7 @@ import {
   DATA_TYPES,
   FORMAT_HINTS,
   type FieldResult,
+  checkValue,
   findEvidence,
   isDataType,
   matchCarryOver,
@@ -49,6 +50,44 @@ describe("FORMAT_HINTS", () => {
     for (const type of DATA_TYPES) {
       expect(FORMAT_HINTS[type].hint).not.toBe("");
       expect(FORMAT_HINTS[type].example).not.toBe("");
+    }
+  });
+});
+
+describe("checkValue", () => {
+  const ok = (type: Parameters<typeof checkValue>[0], raw: string) => checkValue(type, raw);
+
+  it("accepts every registry example as is", () => {
+    for (const type of DATA_TYPES) {
+      expect(ok(type, FORMAT_HINTS[type].example)).toEqual({ ok: true, value: FORMAT_HINTS[type].example });
+    }
+  });
+
+  it("normalizes to the prompt's format", () => {
+    expect(ok("string", "  Acme   Ltd. ")).toEqual({ ok: true, value: "Acme Ltd." });
+    expect(ok("money", "1,250.00 usd")).toEqual({ ok: true, value: "1250.00 USD" });
+    expect(ok("number", "1,200")).toEqual({ ok: true, value: "1200" });
+    expect(ok("percent", "6.4%")).toEqual({ ok: true, value: "6.4" });
+    expect(ok("number", "-3.5")).toEqual({ ok: true, value: "-3.5" });
+  });
+
+  it("rejects values that don't fit the type, with the format hint", () => {
+    expect(ok("date", "March 1, 2026")).toEqual({
+      ok: false,
+      message: "Expected ISO date YYYY-MM-DD, e.g. 2026-03-01.",
+    });
+    for (const [type, raw] of [
+      ["date", "2026-02-30"],
+      ["date", "2026-3-1"],
+      ["money", "1250.00"],
+      ["money", "$1250.00 USD"],
+      ["money", "1250.00 US"],
+      ["number", "twelve"],
+      ["number", "12,00"],
+      ["percent", "abc%"],
+      ["string", "   "],
+    ] as const) {
+      expect(ok(type, raw).ok, `${type} ${raw}`).toBe(false);
     }
   });
 });

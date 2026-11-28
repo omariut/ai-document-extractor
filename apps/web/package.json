@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "@extractor/contracts": "workspace:*",
+    "@extractor/core": "workspace:*",
     "@tanstack/react-query": "^5",
     "react": "^19",
     "react-dom": "^19",

@@ -216,7 +216,7 @@ document ─1:N─► document_version ─1:N─► extraction ─1:N─► llm_
 - **Changing the field list:** a newly added field shows up on the next extraction as `change_kind = 'new'` and is pending. A deprecated field is no longer requested; old values and reviews stay valid.
 
 ### 3.4 The data-type registry (`packages/core`)
-Values are text, so the registry only holds the format hint the prompt asks for. It's the one place data-type behaviour lives:
+Values are text, so the registry holds the format hint the prompt asks for and a check for reviewer corrections (`checkValue`). It's the one place data-type behaviour lives:
 
 | data_type | Format hint in the prompt | Example |
 |---|---|---|
@@ -230,7 +230,7 @@ Values are text, so the registry only holds the format hint the prompt asks for.
 
 **Known limitation:** different spellings of the same value (`1250` vs `1250.00`, `March 1, 2026` vs `2026-03-01`) compare as *changed*. That only ever errs on the safe side, sending an extra value back for review, never carrying over a wrong approval. The format hints make it rare. The invoice v1→v2 acceptance test (§6) guards against it.
 
-Corrections are free text, so the reviewer can type any value. The UI pre-fills the input with the current value and shows the format hint as a placeholder.
+Corrections must fit the field's data type. `checkValue` accepts a value in the hint's format (plus small slips: thousands commas, a lowercase currency code, a trailing `%`) and stores it in exactly the format the LLM is asked for, so corrected and extracted values compare alike. The API rejects anything else with `400 invalid_value` and the hint; the web form runs the same check before Save and uses a date picker for dates. `string` accepts any non-blank text.
 
 Adding a data type means one registry entry. No migration.
 
@@ -379,7 +379,7 @@ A retry, a crash recovery or a double-clicked retry can only ever produce one se
 | ~~`GET /documents/:id/versions`~~ | Cut: versions are numbered 1..`currentVersion`, so the UI builds its switcher from that and reads each one with `?version=n`. |
 | ~~`GET /documents/:id/versions/:n/text`~~ | Cut, with the side pane (§8). |
 | `POST /documents/:id/retry` | Retry a `failed` current version → `202 { document }` (status `queued`). `409` if the current version isn't failed, `404` for an unknown document. |
-| `POST /values/:id/review` | `{ action: 'approve' }` or `{ action: 'correct', value, note? }` → `201 { review }`. `value` is a non-empty string (`400` otherwise). Adds a new row; never edits one. `409` if the value isn't on the current version, `404` for an unknown value. |
+| `POST /values/:id/review` | `{ action: 'approve' }` or `{ action: 'correct', value, note? }` → `201 { review }`. `value` must fit the field's data type (§3.4): `400 validation_error` if blank, `400 invalid_value` if it doesn't fit; it's stored normalized. Adds a new row; never edits one. `409` if the value isn't on the current version, `404` for an unknown value. |
 | ~~`GET /values/:id/history`~~ | Cut: each value already returns its previous value and that value's latest review; older versions stay readable with `?version=n`. The full chain is in the database (`previous_value_id`, `carried_from_review_id`). |
 | `GET /documents/:id/progress` | `{ pending, approved, corrected, carriedOver, gaps }` for the current version. JSON keys are camelCase throughout. |
 
@@ -443,8 +443,8 @@ A retry, a crash recovery or a double-clicked retry can only ever produce one se
 
 **Cut on purpose:**
 - Auth and multiple users.
-- Typed value storage. Values and corrections are text, and `data_type` is just a format hint (§3.1, §3.4). Next step: typed columns or a parsed shadow column, if cross-document numeric queries or stricter correction validation are ever needed.
-- Checking that the value appears in its evidence, and parsing values per type. The required defense, verbatim evidence, stays.
+- Typed value storage. Values and corrections are text, and `data_type` is just a format hint (§3.1, §3.4). Corrections are checked against the format (§3.4), but nothing is parsed into typed columns. Next step: typed columns or a parsed shadow column, if cross-document numeric queries are ever needed.
+- Checking that the value appears in its evidence, and checking the LLM's values against their type (only reviewer corrections are checked). The required defense, verbatim evidence, stays.
 - Rendering the PDF itself, and the parsed-text side pane with highlighting (each card shows its quote).
 - Version-history, parsed-text and value-history endpoints (§7). The detail endpoint with `?version=n` covers what the UI needs.
 - SSE.

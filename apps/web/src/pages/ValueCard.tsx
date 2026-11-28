@@ -1,4 +1,5 @@
 import type { ExtractedValue } from "@extractor/contracts";
+import { checkValue, FORMAT_HINTS } from "@extractor/core";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { api, type ReviewBody } from "../api";
@@ -26,9 +27,12 @@ export function ValueCard({ value: v, editable }: { value: ExtractedValue; edita
     setCorrecting(true);
   }
 
+  // Same check the API runs, so a bad value is caught before Save.
+  const checked = checkValue(v.dataType, draft);
+
   function onSubmit(e: FormEvent) {
     e.preventDefault();
-    if (draft.trim()) review.mutate({ action: "correct", value: draft.trim(), note: note.trim() || undefined });
+    if (checked.ok) review.mutate({ action: "correct", value: checked.value, note: note.trim() || undefined });
   }
 
   // A carried-over correction shows its corrected value too.
@@ -99,20 +103,24 @@ export function ValueCard({ value: v, editable }: { value: ExtractedValue; edita
             <input
               autoFocus
               required
+              type={v.dataType === "date" ? "date" : "text"}
+              inputMode={v.dataType === "number" || v.dataType === "percent" ? "decimal" : undefined}
               value={draft}
-              placeholder={v.hint ?? v.dataType}
+              placeholder={FORMAT_HINTS[v.dataType].example}
+              aria-invalid={draft.trim() !== "" && !checked.ok}
               onChange={(e) => setDraft(e.target.value)}
             />
           </label>
           <label>
             Note <input value={note} placeholder="Optional" onChange={(e) => setNote(e.target.value)} />
           </label>
-          <button type="submit" disabled={review.isPending || !draft.trim()}>
+          <button type="submit" disabled={review.isPending || !checked.ok}>
             Save
           </button>
           <button type="button" onClick={() => setCorrecting(false)}>
             Cancel
           </button>
+          {draft.trim() !== "" && !checked.ok && <p className="error">{checked.message}</p>}
         </form>
       )}
 

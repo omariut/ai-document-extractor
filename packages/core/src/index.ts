@@ -29,6 +29,51 @@ export const FORMAT_HINTS: Record<DataType, FormatHint> = {
   percent: { hint: "number without % (6.4 = 6.4%)", example: "6.4" },
 };
 
+export type ValueCheck = { ok: true; value: string } | { ok: false; message: string };
+
+const DECIMAL = /^-?\d+(\.\d+)?$/;
+/** "1,250.00" → "1250.00"; commas are only accepted as thousands separators. */
+const stripThousands = (s: string): string => (/^-?\d{1,3}(,\d{3})+(\.\d+)?$/.test(s) ? s.replace(/,/g, "") : s);
+
+/**
+ * Checks a reviewer's correction against its field's data type and returns it
+ * in the same format the prompt asks the LLM for (FORMAT_HINTS), so corrected
+ * and extracted values look alike. Used by both the API and the web form.
+ */
+export function checkValue(dataType: DataType, raw: string): ValueCheck {
+  const s = raw.trim().replace(/\s+/g, " ");
+  if (s === "") return { ok: false, message: "Enter a value." };
+  const bad = (): ValueCheck => ({
+    ok: false,
+    message: `Expected ${FORMAT_HINTS[dataType].hint}, e.g. ${FORMAT_HINTS[dataType].example}.`,
+  });
+
+  switch (dataType) {
+    case "string":
+      return { ok: true, value: s };
+    case "date": {
+      const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+      if (!m) return bad();
+      const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+      // Rejects 2026-02-30 and friends (Date rolls them over).
+      return d.toISOString().slice(0, 10) === s ? { ok: true, value: s } : bad();
+    }
+    case "money": {
+      const m = /^(\S+) ([A-Za-z]{3})$/.exec(s);
+      const amount = m ? stripThousands(m[1]!) : "";
+      return m && DECIMAL.test(amount) ? { ok: true, value: `${amount} ${m[2]!.toUpperCase()}` } : bad();
+    }
+    case "number": {
+      const n = stripThousands(s);
+      return DECIMAL.test(n) ? { ok: true, value: n } : bad();
+    }
+    case "percent": {
+      const n = stripThousands(s.replace(/ ?%$/, ""));
+      return DECIMAL.test(n) ? { ok: true, value: n } : bad();
+    }
+  }
+}
+
 export interface EvidenceSpan {
   start: number;
   end: number;

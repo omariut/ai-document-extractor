@@ -108,6 +108,18 @@ describe("POST /values/:id/review", () => {
     expect(await reviewCount(valueId)).toBe(0);
   });
 
+  it("rejects a correction that doesn't fit the field's data type, and stores valid ones in the prompt's format", async () => {
+    const { documentId, valueId } = await extractedDocument(); // total_amount is money
+
+    const bad = await review(valueId, { action: "correct", value: "about twelve hundred" });
+    await expectError(bad, 400, "invalid_value");
+    expect(errorResponseSchema.parse(bad.json()).error.message).toContain("1250.00 USD");
+    expect(await reviewCount(valueId)).toBe(0);
+
+    expect((await review(valueId, { action: "correct", value: "1,240.00 usd" })).statusCode).toBe(201);
+    expect((await valueInDetail(documentId, valueId)).currentValue).toBe("1240.00 USD");
+  });
+
   it("refuses to review a value on an older version", async () => {
     const { documentId, valueId } = await extractedDocument();
     const v2 = await insertVersion(t.prisma, documentId, 2);
