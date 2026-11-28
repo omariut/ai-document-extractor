@@ -1,22 +1,22 @@
-import { useQuery } from "@tanstack/react-query";
-import { healthResponseSchema } from "@extractor/contracts";
-import styles from "./App.module.css";
-
-async function fetchHealth() {
-  const res = await fetch("/api/health");
-  if (!res.ok) throw new Error(`API responded ${res.status}`);
-  return healthResponseSchema.parse(await res.json());
-}
+import { Link, Route, Routes } from "react-router";
+import { DocumentDetailPage } from "./pages/DocumentDetailPage";
+import { DocumentListPage } from "./pages/DocumentListPage";
 
 export function App() {
-  const health = useQuery({ queryKey: ["health"], queryFn: fetchHealth });
-
   return (
-    <main className={styles.page}>
-      <h1>Documents</h1>
-      <p className={styles.status}>
-        API: {health.isPending ? "checking…" : health.isError ? "unreachable" : "ok"}
-      </p>
+    <main className="page">
+      <Routes>
+        <Route path="/" element={<DocumentListPage />} />
+        <Route path="/documents/:id" element={<DocumentDetailPage />} />
+        <Route
+          path="*"
+          element={
+            <p>
+              Page not found. <Link to="/">Back to documents</Link>
+            </p>
+          }
+        />
+      </Routes>
     </main>
   );
 }

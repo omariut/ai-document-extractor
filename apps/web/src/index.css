@@ -1,3 +1,4 @@
+/* Plain styling on purpose. */
 :root {
   font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
   color: #1a1a1a;
@@ -6,4 +7,154 @@
 
 body {
   margin: 0;
+}
+
+.page {
+  max-width: 1000px;
+  margin: 0 auto;
+  padding: 2rem 1.5rem;
+}
+
+a {
+  color: #1d4ed8;
+}
+
+button {
+  font: inherit;
+  padding: 0.25rem 0.75rem;
+  cursor: pointer;
+}
+
+input,
+select {
+  font: inherit;
+  padding: 0.2rem 0.4rem;
+}
+
+.muted {
+  color: #666;
+}
+
+.error {
+  color: #b91c1c;
+  margin: 0.25rem 0;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+/* List page */
+.upload {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+  align-items: center;
+  padding: 1rem;
+  margin-bottom: 1.5rem;
+  border: 1px solid #ddd;
+  background: #fff;
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  background: #fff;
+}
+
+.table th,
+.table td {
+  text-align: left;
+  padding: 0.5rem;
+  border-bottom: 1px solid #e5e5e5;
+  vertical-align: top;
+}
+
+.badge {
+  display: inline-block;
+  padding: 0 0.4rem;
+  border-radius: 3px;
+  font-size: 0.85em;
+  background: #e5e5e5;
+}
+.badge-queued,
+.badge-extracting {
+  background: #fef3c7;
+}
+.badge-extracted {
+  background: #dcfce7;
+}
+.badge-failed {
+  background: #fee2e2;
+}
+
+/* Detail page */
+.meta,
+.progress {
+  color: #444;
+}
+.progress {
+  font-weight: 600;
+}
+
+.failed {
+  padding: 1rem;
+  border: 1px solid #fca5a5;
+  background: #fef2f2;
+}
+
+.card {
+  padding: 0.75rem 1rem;
+  margin-bottom: 0.75rem;
+  border: 1px solid #ddd;
+  background: #fff;
+}
+
+.card header {
+  display: flex;
+  gap: 0.5rem;
+  align-items: baseline;
+}
+
+.card .state {
+  margin-left: auto;
+  font-size: 0.85em;
+  color: #15803d;
+}
+
+.card .value {
+  margin: 0.5rem 0;
+  font-size: 1.1em;
+}
+
+.card .gap {
+  color: #b45309;
+}
+
+.card blockquote {
+  margin: 0.5rem 0;
+  padding-left: 0.75rem;
+  border-left: 3px solid #ccc;
+  color: #444;
+}
+
+.card blockquote.rejected {
+  border-left-color: #f59e0b;
+}
+
+.correct {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.done summary {
+  cursor: pointer;
+  font-size: 1.25em;
+  font-weight: 600;
+  margin: 1.5rem 0 0.75rem;
 }
