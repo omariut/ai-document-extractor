@@ -137,6 +137,7 @@ model LlmCall {
   error        String?
   inputTokens  Int?     @map("input_tokens")
   outputTokens Int?     @map("output_tokens")
+  costUsd      Decimal? @map("cost_usd") @db.Decimal(12, 6) // null = unknown model price
   latencyMs    Int?     @map("latency_ms")
   createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
 
