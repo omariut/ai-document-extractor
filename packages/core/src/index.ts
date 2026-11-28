@@ -94,3 +94,54 @@ export function validateField(text: string, answer: FieldAnswer): FieldResult {
   }
   return { kind: "value", value, evidence, evidenceStart: span.start, evidenceEnd: span.end };
 }
+
+/**
+ * Value comparison for carry-over (ARCHITECTURE.md §3.4): trim, collapse
+ * whitespace, lowercase, and drop currency symbols and thousands separators.
+ * `$1,250.00 USD` and `1250.00 usd` compare equal.
+ */
+export function normalizeValue(value: string): string {
+  return value.replace(/[$€£,]/g, "").replace(/\s+/g, " ").trim().toLowerCase();
+}
+
+/** A baseline quote shorter than this (whitespace-collapsed) can't prove "unchanged". */
+export const MIN_CARRY_EVIDENCE_LENGTH = 8;
+
+/** The same field's value in the baseline version (the latest earlier extracted one). */
+export interface BaselineValue {
+  id: string;
+  /** Null when the baseline value is a gap. */
+  value: string | null;
+  evidence: string | null;
+}
+
+export type CarryOver =
+  | { changeKind: "new"; previousValueId: null; carryReview: false }
+  | { changeKind: "unchanged" | "changed"; previousValueId: string; carryReview: boolean };
+
+/**
+ * Carry-over matching (ARCHITECTURE.md §6). A value is `unchanged` only when it
+ * equals the baseline value and the baseline's own quote still appears verbatim
+ * in the new version's text. Only then does the baseline's review carry over
+ * (`carryReview`). Everything else goes back to pending.
+ */
+export function matchCarryOver(newText: string, current: FieldResult, baseline: BaselineValue | null): CarryOver {
+  if (!baseline) return { changeKind: "new", previousValueId: null, carryReview: false };
+  const previousValueId = baseline.id;
+
+  // A gap has no evidence, so "unchanged" can't be proven: always pending.
+  if (baseline.value === null) {
+    return { changeKind: current.kind === "gap" ? "unchanged" : "changed", previousValueId, carryReview: false };
+  }
+
+  const quote = baseline.evidence?.replace(/\s+/g, " ").trim() ?? "";
+  const unchanged =
+    current.kind === "value" &&
+    normalizeValue(current.value) === normalizeValue(baseline.value) &&
+    quote.length >= MIN_CARRY_EVIDENCE_LENGTH &&
+    findEvidence(newText, quote) !== null;
+
+  return unchanged
+    ? { changeKind: "unchanged", previousValueId, carryReview: true }
+    : { changeKind: "changed", previousValueId, carryReview: false };
+}
