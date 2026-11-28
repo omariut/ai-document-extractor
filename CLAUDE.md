@@ -43,6 +43,7 @@ Workspace packages are named `@extractor/<dir>` (e.g. `@extractor/core`).
 - `pnpm test:integration`: Testcontainers suites (needs Docker, uncached). `apps/api` runs `*.int.test.ts` against a migrated, seeded `postgres:17`; `pnpm test` excludes them.
 - Prisma client: `pnpm --filter @extractor/db db:generate` (output in `packages/db/src/generated`).
 - `pnpm --filter @extractor/extraction extract fixtures/documents/invoice-001.pdf invoice`: runs one PDF through the real LLM (needs `ANTHROPIC_API_KEY` in `.env`) and prints values, gaps, tokens and cost. Costs about $0.01 per run. With `LANGSMITH_TRACING=true` in `.env`, each run is traced to LangSmith.
+- `pnpm eval` (or `LLM_MODEL=claude-haiku-5-5 pnpm eval`): runs the 3 fixtures through the real LLM and scores them against `packages/extraction/eval/expected-values.json` (per-field pass/fail, tokens, cost, time). About $0.02 with Sonnet. Not part of CI.
 - `pnpm db:demo` (dev only, after `pnpm build`, with `DATABASE_URL` from `.env`): fills the 3 seeded v1 documents with fake extraction results and real quotes, bypassing the worker. Safe to rerun; compose never runs it.
 - Running apps on the host (`pnpm dev`): copy `.env.example` to `.env`; it points at compose's Postgres/Redis host ports.
 
