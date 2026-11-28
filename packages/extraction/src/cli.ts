@@ -5,6 +5,7 @@ import { readFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isDataType } from "@extractor/core";
+import { awaitAllCallbacks } from "@langchain/core/callbacks/promises";
 import { z } from "zod";
 import {
   createAnthropicProvider,
@@ -74,12 +75,21 @@ async function main(): Promise<void> {
   );
 }
 
-main().catch((error: unknown) => {
-  if (error instanceof ExtractionError) {
-    console.error(`${error.code}: ${error.message}`);
-    if (error.call) console.error(JSON.stringify(error.call.rawResponse, null, 2));
-  } else {
-    console.error(error);
-  }
-  process.exit(1);
-});
+main()
+  .then(() => 0, (error: unknown) => {
+    if (error instanceof ExtractionError) {
+      console.error(`${error.code}: ${error.message}`);
+      if (error.call) console.error(JSON.stringify(error.call.rawResponse, null, 2));
+    } else {
+      console.error(error);
+    }
+    return 1;
+  })
+  // Flush LangSmith traces before exiting; they are sent in the background.
+  .then(async (code) => {
+    await awaitAllCallbacks();
+    if (process.env.LANGSMITH_TRACING === "true") {
+      console.log(`trace sent to LangSmith project "${process.env.LANGSMITH_PROJECT ?? "default"}"`);
+    }
+    process.exit(code);
+  });

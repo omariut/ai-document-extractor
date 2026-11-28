@@ -322,6 +322,8 @@ A retry, a crash recovery or a double-clicked retry can only ever produce one se
 
 **Usage and cost:** every call records input and output tokens (LangChain's `usage_metadata`) and its cost in USD, from a price table by model in `packages/extraction`. An unknown model gets cost `null`, not a guess. The worker step adds a `cost_usd` column to `llm_calls`.
 
+**Tracing (optional):** with `LANGSMITH_TRACING=true` and `LANGSMITH_API_KEY`, LangChain sends every call to LangSmith (project `LANGSMITH_PROJECT`). Each trace is named `extract_fields:<type>`, tagged with the type and model, and carries the caller's metadata (the worker will pass `documentId`, `extractionId`, `attempt`). Traces include the document text. `llm_calls` stays the system of record; LangSmith is for inspection only.
+
 **Validation per field** (`packages/core`, pure functions), in order:
 1. The LLM returned no value or no evidence → gap, `not_found`, using the LLM's own reason.
 2. **The evidence isn't verbatim in this version's `parsed_text`** → gap, `evidence_not_in_text`.

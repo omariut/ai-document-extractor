@@ -35,6 +35,8 @@ export interface ExtractInput {
   text: string;
   provider: LlmProvider;
   maxTextChars?: number;
+  /** Extra metadata on the LangSmith trace (e.g. documentId, extractionId, attempt). */
+  traceMetadata?: Record<string, string | number>;
 }
 
 export async function extract(input: ExtractInput): Promise<ExtractionResult> {
@@ -66,10 +68,21 @@ export async function extract(input: ExtractInput): Promise<ExtractionResult> {
   let raw: AIMessage;
   let parsed: RawAnswers | null;
   try {
-    ({ raw, parsed } = (await structured.invoke([
-      new SystemMessage(prompt.system),
-      new HumanMessage(prompt.user),
-    ])) as { raw: AIMessage; parsed: RawAnswers | null });
+    // Traced to LangSmith when LANGSMITH_TRACING=true (no-op otherwise).
+    ({ raw, parsed } = (await structured.invoke(
+      [new SystemMessage(prompt.system), new HumanMessage(prompt.user)],
+      {
+        runName: `extract_fields:${documentType}`,
+        tags: ["extraction", documentType, provider.model],
+        metadata: {
+          documentType,
+          model: provider.model,
+          fieldCount: fields.length,
+          textChars: text.length,
+          ...input.traceMetadata,
+        },
+      },
+    )) as { raw: AIMessage; parsed: RawAnswers | null });
   } catch (error) {
     const call = record(provider.model, promptRecord, null, started, String(error));
     throw new ExtractionError("llm_error", `LLM call failed: ${String(error)}`, call, {
