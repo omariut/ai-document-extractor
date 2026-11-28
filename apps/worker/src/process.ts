@@ -105,7 +105,7 @@ async function run(deps: ProcessDeps, fence: Fence): Promise<Outcome> {
   await saveLlmCall(prisma, fence, result.call);
 
   const fieldIds = new Map(definitions.map((f) => [f.fieldKey, f.id]));
-  if (!(await commitValues(prisma, fence, job, fieldIds, result.fields))) {
+  if (!(await commitValues(prisma, fence, job, text, fieldIds, result.fields))) {
     log.warn("commit fenced out (lease lost or superseded); result dropped", { extractionId: fence.extractionId });
     return "lost";
   }

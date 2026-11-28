@@ -1,6 +1,14 @@
 import type { ExtractedValue } from "@extractor/contracts";
 import { describe, expect, it } from "vitest";
-import { gapReasonText, groupValues, pollInterval, POLL_MS, progressText } from "./logic";
+import {
+  gapReasonText,
+  groupValues,
+  pollInterval,
+  POLL_MS,
+  progressText,
+  reviewText,
+  versionNumbers,
+} from "./logic";
 
 function value(fieldKey: string, over: Partial<ExtractedValue> = {}): ExtractedValue {
   return {
@@ -51,6 +59,36 @@ describe("groupValues", () => {
     expect(s.pending.map((v) => v.fieldKey)).toEqual(["a", "b"]);
     expect(s.gaps.map((v) => v.fieldKey)).toEqual(["gap"]);
     expect(s.done.map((v) => v.fieldKey)).toEqual(["approved", "fixed_gap", "carried"]);
+    expect(s.changed).toEqual([]);
+  });
+
+  it("puts pending changed values first in their own section; a changed gap stays a gap", () => {
+    const s = groupValues([
+      value("same"),
+      value("total", { changeKind: "changed" }),
+      value("lost", { changeKind: "changed", value: null, gapReason: "not_found" }),
+      value("reviewed", { changeKind: "changed", reviewState: "approved" }),
+    ]);
+    expect(s.changed.map((v) => v.fieldKey)).toEqual(["total"]);
+    expect(s.pending.map((v) => v.fieldKey)).toEqual(["same"]);
+    expect(s.gaps.map((v) => v.fieldKey)).toEqual(["lost"]);
+    expect(s.done.map((v) => v.fieldKey)).toEqual(["reviewed"]);
+  });
+});
+
+describe("reviewText", () => {
+  const review = { id: crypto.randomUUID(), note: null, carriedFromReviewId: null, createdAt: new Date().toISOString() };
+  it("describes the previous review", () => {
+    expect(reviewText(null)).toBe("not reviewed");
+    expect(reviewText({ ...review, action: "approve", correctedValue: null })).toBe("approved");
+    expect(reviewText({ ...review, action: "correct", correctedValue: "5230.29 USD" })).toBe("corrected to “5230.29 USD”");
+  });
+});
+
+describe("versionNumbers", () => {
+  it("lists versions newest first", () => {
+    expect(versionNumbers(3)).toEqual([3, 2, 1]);
+    expect(versionNumbers(1)).toEqual([1]);
   });
 });
 

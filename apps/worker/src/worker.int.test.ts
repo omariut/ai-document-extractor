@@ -130,7 +130,7 @@ describe("processExtraction", () => {
     expect(current.attempt).toBe(stale.attempt + 1);
 
     const job = await loadJob(prisma, extractionId);
-    expect(await commitValues(prisma, stale, job, new Map(), [])).toBe(false);
+    expect(await commitValues(prisma, stale, job, "", new Map(), [])).toBe(false);
     expect(await markFailed(prisma, stale, "llm_error", "x")).toBe(false);
     expect(await extraction(extractionId)).toMatchObject({ status: "extracting", attempt: 2 });
   });

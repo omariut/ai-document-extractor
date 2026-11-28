@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { DATA_TYPES, FORMAT_HINTS, findEvidence, isDataType, validateField } from "./index.js";
+import {
+  DATA_TYPES,
+  FORMAT_HINTS,
+  type FieldResult,
+  findEvidence,
+  isDataType,
+  matchCarryOver,
+  normalizeValue,
+  validateField,
+} from "./index.js";
 
 describe("isDataType", () => {
   it("accepts known data types and rejects others", () => {
@@ -95,5 +104,87 @@ describe("validateField", () => {
     ).toEqual({ kind: "gap", gapReason: "not_found", detail: "Not stated.", evidence: null });
     const noEvidence = validateField(text, { value: "24", evidence: "  ", notFoundReason: null });
     expect(noEvidence).toMatchObject({ kind: "gap", gapReason: "not_found", evidence: null });
+  });
+});
+
+describe("normalizeValue", () => {
+  it("ignores case, whitespace, currency symbols and thousands separators", () => {
+    expect(normalizeValue("$1,250.00 USD")).toBe(normalizeValue(" 1250.00   usd "));
+    expect(normalizeValue("€ 2,350.00 EUR")).toBe("2350.00 eur");
+  });
+
+  it("still treats different spellings as different (errs toward review)", () => {
+    expect(normalizeValue("1250")).not.toBe(normalizeValue("1250.00"));
+  });
+});
+
+describe("matchCarryOver", () => {
+  const v2Text = "INVOICE\nInvoice Number: INV-2025-0847\nTotal Due:   $5,412.80\nVendor: Meridian Office Supplies LLC";
+  const value = (v: string, evidence: string): FieldResult => {
+    const span = findEvidence(v2Text, evidence);
+    return { kind: "value", value: v, evidence, evidenceStart: span?.start ?? 0, evidenceEnd: span?.end ?? 0 };
+  };
+  const gap: FieldResult = { kind: "gap", gapReason: "not_found", detail: "Not stated.", evidence: null };
+  const base = (v: string | null, evidence: string | null) => ({ id: "old-1", value: v, evidence });
+
+  it("is new when there is no baseline", () => {
+    expect(matchCarryOver(v2Text, value("INV-2025-0847", "Invoice Number: INV-2025-0847"), null)).toEqual({
+      changeKind: "new",
+      previousValueId: null,
+      carryReview: false,
+    });
+    expect(matchCarryOver(v2Text, gap, null).changeKind).toBe("new");
+  });
+
+  it("carries the review when the value is equal and the old quote is still in the new text", () => {
+    const result = matchCarryOver(
+      v2Text,
+      value("INV-2025-0847", "INV-2025-0847"), // the LLM picked a different quote this time
+      base("inv-2025-0847", "Invoice Number:\nINV-2025-0847"), // old quote, different whitespace
+    );
+    expect(result).toEqual({ changeKind: "unchanged", previousValueId: "old-1", carryReview: true });
+  });
+
+  it("is changed when the value differs", () => {
+    expect(
+      matchCarryOver(v2Text, value("5412.80 USD", "Total Due:   $5,412.80"), base("5230.29 USD", "Total Due: $5,230.29")),
+    ).toEqual({ changeKind: "changed", previousValueId: "old-1", carryReview: false });
+  });
+
+  it("is changed when the value is equal but the old quote is gone from the new text", () => {
+    const result = matchCarryOver(
+      v2Text,
+      value("Meridian Office Supplies LLC", "Vendor: Meridian Office Supplies LLC"),
+      base("Meridian Office Supplies LLC", "Bill From: Meridian Office Supplies LLC"),
+    );
+    expect(result).toMatchObject({ changeKind: "changed", carryReview: false });
+  });
+
+  it("is changed when the old quote is too short to prove anything", () => {
+    const text = "Quantity: 12\nUnits: 12";
+    const current: FieldResult = { kind: "value", value: "12", evidence: "Units: 12", evidenceStart: 13, evidenceEnd: 22 };
+    expect(matchCarryOver(text, current, base("12", "Quantity: 12")).changeKind).toBe("unchanged");
+    expect(matchCarryOver(text, current, base("12", "     12     ")).changeKind).toBe("changed"); // padding doesn't count
+    expect(matchCarryOver(text, current, base("12", null)).changeKind).toBe("changed");
+  });
+
+  it("is changed when the new value is a gap", () => {
+    expect(matchCarryOver(v2Text, gap, base("2025-10-14", "Due Date: October 14, 2025"))).toMatchObject({
+      changeKind: "changed",
+      carryReview: false,
+    });
+  });
+
+  it("never carries a review from a baseline gap", () => {
+    expect(matchCarryOver(v2Text, gap, base(null, null))).toEqual({
+      changeKind: "unchanged",
+      previousValueId: "old-1",
+      carryReview: false,
+    });
+    expect(matchCarryOver(v2Text, value("INV-2025-0847", "INV-2025-0847"), base(null, null))).toEqual({
+      changeKind: "changed",
+      previousValueId: "old-1",
+      carryReview: false,
+    });
   });
 });

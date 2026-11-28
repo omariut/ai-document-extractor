@@ -78,3 +78,61 @@ class HookedFakeChatModel extends FakeChatModel {
 export function hookedProvider(reply: FakeReply, beforeReply: () => Promise<void>): LlmProvider {
   return { model: "claude-sonnet-5-5", chat: new HookedFakeChatModel(reply, beforeReply) };
 }
+
+/** What POST /documents/:id/versions commits: supersede in-flight work, next version, queued extraction. */
+export async function newVersion(
+  prisma: PrismaClient,
+  documentId: string,
+  pdf: Buffer,
+): Promise<{ versionId: string; extractionId: string }> {
+  return prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM documents WHERE id = ${documentId}::uuid FOR UPDATE`;
+    await tx.$executeRaw`
+      UPDATE extractions e SET status = 'superseded', finished_at = now()
+        FROM document_versions v
+       WHERE v.id = e.document_version_id AND v.document_id = ${documentId}::uuid
+         AND e.status IN ('queued', 'extracting')`;
+    const last = await tx.documentVersion.count({ where: { documentId } });
+    const version = await tx.documentVersion.create({
+      data: {
+        documentId,
+        versionNo: last + 1,
+        pdf: new Uint8Array(pdf),
+        sha256: createHash("sha256").update(pdf).digest("hex"),
+      },
+    });
+    await tx.document.update({ where: { id: documentId }, data: { currentVersionId: version.id } });
+    const extraction = await tx.extraction.create({ data: { documentVersionId: version.id } });
+    return { versionId: version.id, extractionId: extraction.id };
+  });
+}
+
+/** Correct answers for invoice-001.pdf (v1), every quote real. */
+export const INVOICE_V1_REPLY: FakeReply = {
+  text: JSON.stringify({
+    invoice_number: answer("INV-2025-0847", "Invoice Number: INV-2025-0847"),
+    vendor_name: answer("Meridian Office Supplies LLC", "MERIDIAN OFFICE SUPPLIES LLC"),
+    issue_date: answer("2025-09-14", "Issue Date: 2025-09-14"),
+    due_date: answer("2025-10-14", "Due Date: 2025-10-14"),
+    total_amount: answer("5230.29 USD", "Total Due: $5,230.29"),
+  }),
+  inputTokens: 1200,
+  outputTokens: 300,
+};
+
+/**
+ * Correct answers for invoice-001.v2.pdf: due date and total changed. The LLM
+ * picks a different quote for the invoice number and spells the vendor
+ * differently; both must still count as unchanged.
+ */
+export const INVOICE_V2_REPLY: FakeReply = {
+  text: JSON.stringify({
+    invoice_number: answer("INV-2025-0847", "INV-2025-0847"),
+    vendor_name: answer("MERIDIAN OFFICE SUPPLIES LLC", "MERIDIAN OFFICE SUPPLIES LLC"),
+    issue_date: answer("2025-09-14", "Issue Date: 2025-09-14"),
+    due_date: answer("2025-11-13", "Due Date: 2025-11-13"),
+    total_amount: answer("6126.45 USD", "Total Due: $6,126.45"),
+  }),
+  inputTokens: 1200,
+  outputTokens: 300,
+};
