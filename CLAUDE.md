@@ -42,6 +42,7 @@ Workspace packages are named `@extractor/<dir>` (e.g. `@extractor/core`).
 - One test: `pnpm --filter @extractor/core exec vitest run src/index.test.ts -t "<name>"` (Vitest everywhere).
 - `pnpm test:integration`: Testcontainers suites (needs Docker, uncached). `apps/api` runs `*.int.test.ts` against a migrated, seeded `postgres:17`; `pnpm test` excludes them.
 - Prisma client: `pnpm --filter @extractor/db db:generate` (output in `packages/db/src/generated`).
+- `pnpm --filter @extractor/extraction extract fixtures/documents/invoice-001.pdf invoice`: runs one PDF through the real LLM (needs `ANTHROPIC_API_KEY` in `.env`) and prints values, gaps, tokens and cost. Costs about $0.01 per run. With `LANGSMITH_TRACING=true` in `.env`, each run is traced to LangSmith.
 - `pnpm db:demo` (dev only, after `pnpm build`, with `DATABASE_URL` from `.env`): fills the 3 seeded v1 documents with fake extraction results and real quotes, bypassing the worker. Safe to rerun; compose never runs it.
 - Running apps on the host (`pnpm dev`): copy `.env.example` to `.env`; it points at compose's Postgres/Redis host ports.
 
@@ -49,7 +50,7 @@ Workspace packages are named `@extractor/<dir>` (e.g. `@extractor/core`).
 - TypeScript strict. zod at every boundary (HTTP, LLM output, env).
 - Tricky SQL (claims, fenced commits, list and progress queries) is raw SQL through Prisma `$queryRaw`, not ORM `include` chains.
 - CHECK constraints and partial unique indexes are hand-written in the SQL migrations (`packages/db/prisma/migrations`), because Prisma's DSL can't express them. Edit the SQL, not just `schema.prisma`.
-- LLM: Anthropic, `claude-sonnet-5-5`, temperature 0, forced tool use. Tests use the fake provider and never call the real API.
+- LLM: Anthropic through LangChain (`@langchain/anthropic`), `LLM_MODEL` defaulting to `claude-sonnet-5-5`, structured output with `method: "jsonSchema"`. Don't set `temperature` or force a tool: Sonnet 5.5 rejects both. Tests use the fake provider (`fakeProvider`) and never call the real API.
 - Tests: unit tests for `packages/core`; integration tests with Testcontainers for coordination (duplicates, fencing, `FLUSHALL`, supersede, carry-over).
 
 ## Git workflow
