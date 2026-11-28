@@ -1,8 +1,11 @@
-import type { ExtractedValue } from "@extractor/contracts";
+import type { DocumentSummary, ExtractedValue } from "@extractor/contracts";
 import { describe, expect, it } from "vitest";
 import {
+  filterDocuments,
   gapReasonText,
   groupValues,
+  libraryStats,
+  rowStatus,
   pollInterval,
   POLL_MS,
   progressText,
@@ -110,5 +113,48 @@ describe("gapReasonText", () => {
   it("explains each gap reason", () => {
     expect(gapReasonText("not_found")).toMatch(/not found/i);
     expect(gapReasonText("evidence_not_in_text")).toMatch(/quote/i);
+  });
+});
+
+function doc(title: string, over: Partial<DocumentSummary> = {}): DocumentSummary {
+  return {
+    id: crypto.randomUUID(),
+    type: "invoice",
+    title,
+    currentVersion: 1,
+    status: "extracted",
+    progress: { pending: 0, approved: 0, corrected: 0, carriedOver: 0, gaps: 0 },
+    createdAt: "2026-11-28T00:00:00Z",
+    ...over,
+  };
+}
+
+describe("document library", () => {
+  const pending = (n: number) => ({ pending: n, approved: 0, corrected: 0, carriedOver: 0, gaps: 0 });
+  const docs = [
+    doc("Invoice A", { progress: pending(5) }),
+    doc("Lease B", { type: "lease" }),
+    doc("Blank scan", { type: "lease", status: "failed", progress: pending(0) }),
+    doc("Queued C", { status: "queued", progress: pending(3) }),
+  ];
+
+  it("filters by tab", () => {
+    expect(filterDocuments(docs, "all", "").map((d) => d.title)).toHaveLength(4);
+    expect(filterDocuments(docs, "review", "").map((d) => d.title)).toEqual(["Invoice A"]);
+    expect(filterDocuments(docs, "failed", "").map((d) => d.title)).toEqual(["Blank scan"]);
+  });
+
+  it("searches title and type, ignoring case", () => {
+    expect(filterDocuments(docs, "all", "  LEASE ").map((d) => d.title)).toEqual(["Lease B", "Blank scan"]);
+    expect(filterDocuments(docs, "failed", "invoice")).toEqual([]);
+  });
+
+  it("merges extraction and review state into one row status", () => {
+    expect(docs.map(rowStatus)).toEqual(["review_pending", "reviewed", "failed", "queued"]);
+    expect(rowStatus(doc("X", { status: "extracting" }))).toBe("extracting");
+  });
+
+  it("counts stats; only extracted documents with pending fields need review", () => {
+    expect(libraryStats(docs)).toEqual({ total: 4, needsReview: 1, failed: 1, extracted: 2 });
   });
 });
