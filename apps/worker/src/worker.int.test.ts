@@ -275,3 +275,78 @@ describe("startWorker", () => {
   });
 });
 
+// ── Redis is disposable ───────────────────────────────────────────────────────
+
+describe("FLUSHALL", () => {
+  it("removes no extraction: Postgres keeps every row, and the worker finishes the work", async () => {
+    // One extraction in every state, with real BullMQ jobs for the queued ones.
+    const queuedA = (await queuedDocument(prisma, invoicePdf)).extractionId;
+    const queuedB = (await queuedDocument(prisma, invoicePdf)).extractionId;
+    await enqueueExtraction(queue, queuedA);
+    await enqueueExtraction(queue, queuedB);
+    const deadWorker = (await queuedDocument(prisma, invoicePdf)).extractionId;
+    await claim(prisma, deadWorker, "dead-worker", 30);
+    await expireLease(deadWorker);
+    const done = (await queuedDocument(prisma, invoicePdf)).extractionId;
+    await processExtraction(deps(invoiceProvider), done);
+    const failed = (await queuedDocument(prisma, invoicePdf)).extractionId;
+    await processExtraction(deps(() => fakeProvider({ text: "not JSON" })), failed);
+    const ids = [queuedA, queuedB, deadWorker, done, failed];
+
+    const snapshot = async () => ({
+      extractions: await prisma.extraction.findMany({
+        where: { id: { in: ids } },
+        select: { id: true, status: true, attempt: true, errorCode: true },
+        orderBy: { id: "asc" },
+      }),
+      values: await prisma.extractedValue.findMany({
+        where: { extractionId: { in: ids } },
+        select: { id: true, value: true },
+        orderBy: { id: "asc" },
+      }),
+      llmCalls: await prisma.llmCall.count({ where: { extractionId: { in: ids } } }),
+    });
+    const before = await snapshot();
+    expect(await queue.getJob(queuedA)).toBeTruthy();
+
+    await redis.flushall();
+
+    // Redis is empty, but nothing in Postgres moved.
+    expect(await redis.dbsize()).toBe(0);
+    expect(await queue.getJob(queuedA)).toBeUndefined();
+    expect(await snapshot()).toEqual(before);
+    expect(before.extractions.map((e) => e.status).sort()).toEqual(
+      ["extracted", "extracting", "failed", "queued", "queued"],
+    );
+
+    // A worker starting now rebuilds the queue from Postgres and finishes everything open.
+    const worker = startWorker({
+      prisma,
+      redisUrl: inject("redisUrl"),
+      provider: invoiceProvider,
+      log: silentLogger,
+      reconcileEveryMs: 200,
+      queuedGraceSeconds: 0,
+    });
+    try {
+      await vi.waitFor(
+        async () => {
+          for (const id of [queuedA, queuedB, deadWorker]) {
+            expect((await extraction(id)).status).toBe("extracted");
+          }
+        },
+        { timeout: 15_000 },
+      );
+    } finally {
+      await worker.stop();
+    }
+    expect(await extraction(deadWorker)).toMatchObject({ attempt: 2 }); // its lost attempt is counted
+    for (const id of [queuedA, queuedB, deadWorker]) expect(await valuesOf(id)).toHaveLength(5);
+
+    // Finished work is untouched: same value rows, and the failure waits for a user retry.
+    const after = await snapshot();
+    const finishedRows = (s: typeof before) => s.extractions.filter((e) => e.id === done || e.id === failed);
+    expect(finishedRows(after)).toEqual(finishedRows(before));
+    expect(after.values.filter((v) => before.values.some((b) => b.id === v.id))).toEqual(before.values);
+  });
+});
