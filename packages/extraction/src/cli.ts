@@ -2,31 +2,10 @@
 // Usage (from the repo root): pnpm --filter @extractor/extraction extract <pdf> <document-type>
 // Relative PDF paths resolve from the repo root.
 import { readFile } from "node:fs/promises";
-import { dirname, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
-import { isDataType } from "@extractor/core";
+import { resolve } from "node:path";
 import { awaitAllCallbacks } from "@langchain/core/callbacks/promises";
-import { z } from "zod";
-import {
-  createAnthropicProvider,
-  extract,
-  ExtractionError,
-  parsePdf,
-  type FieldToExtract,
-} from "./index.js";
-
-const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
-
-const expectedFieldsSchema = z.record(
-  z.string(),
-  z.array(z.object({ field: z.string(), type: z.string().refine(isDataType) })),
-);
-
-/** Same labels as the seed (packages/db/src/seed.ts). */
-function humanize(key: string): string {
-  const words = key.replace(/_/g, " ");
-  return words.charAt(0).toUpperCase() + words.slice(1);
-}
+import { loadFieldDefinitions, repoRoot } from "./fixtures.js";
+import { createAnthropicProvider, extract, ExtractionError, parsePdf } from "./index.js";
 
 async function main(): Promise<void> {
   const [pdfArg, documentType] = process.argv.slice(2);
@@ -34,22 +13,14 @@ async function main(): Promise<void> {
     console.error("Usage: extract <pdf> <document-type>");
     process.exit(2);
   }
-  const expected = expectedFieldsSchema.parse(
-    JSON.parse(await readFile(resolve(repoRoot, "fixtures/expected-fields.json"), "utf8")),
-  );
-  const defs = expected[documentType];
-  if (!defs) {
+  const definitions = await loadFieldDefinitions();
+  const fields = definitions[documentType];
+  if (!fields) {
     console.error(
-      `Unknown document type "${documentType}". Known: ${Object.keys(expected).join(", ")}`,
+      `Unknown document type "${documentType}". Known: ${Object.keys(definitions).join(", ")}`,
     );
     process.exit(2);
   }
-  const fields: FieldToExtract[] = defs.map((d, position) => ({
-    fieldKey: d.field,
-    label: humanize(d.field),
-    dataType: d.type as FieldToExtract["dataType"],
-    position,
-  }));
 
   const text = await parsePdf(new Uint8Array(await readFile(resolve(repoRoot, pdfArg))));
   const result = await extract({
