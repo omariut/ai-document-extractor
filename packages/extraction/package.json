@@ -13,15 +13,21 @@
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
-    "test": "vitest run"
+    "test": "vitest run",
+    "extract": "tsx --env-file-if-exists=../../.env src/cli.ts"
   },
   "dependencies": {
-    "@extractor/core": "workspace:*"
+    "@extractor/core": "workspace:*",
+    "@langchain/anthropic": "^1.6.6",
+    "@langchain/core": "^1.5.1",
+    "unpdf": "^2.2.3",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@extractor/config": "workspace:*",
     "@types/node": "^22",
     "eslint": "^9",
+    "tsx": "^4.23.15",
     "typescript": "^5",
     "vitest": "^5"
   }
