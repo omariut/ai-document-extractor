@@ -16,6 +16,7 @@
     "@extractor/contracts": "workspace:*",
     "@extractor/core": "workspace:*",
     "@extractor/db": "workspace:*",
+    "@extractor/extraction": "workspace:*",
     "@fastify/multipart": "^10.1.9",
     "fastify": "^5",
     "zod": "^4"

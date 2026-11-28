@@ -79,33 +79,33 @@ export const documentRoutes: FastifyPluginAsync<{ prisma: PrismaClient }> = asyn
   });
 
   // Uploads commit and return 202 at once; the worker parses and extracts.
-  // TODO(worker step): enqueue { extractionId } to BullMQ after commit, best effort.
+  // The job is enqueued after the response is sent (enqueue.ts).
   app.post("/documents", async (request, reply): Promise<UploadResponse> => {
     const form = await readUploadForm(request);
     const type = form.fields.type?.trim();
     if (!type) throw badRequest("type_required", "Send the document type in the 'type' field");
     const file = requirePdf(form);
 
-    const id = await createDocument(prisma, {
+    const { documentId, extractionId } = await createDocument(prisma, {
       type,
       title: titleFrom(form.fields.title, file.filename),
       pdf: file.bytes,
     });
-    return reply.status(202).send(await uploadResponse(id));
+    request.enqueueAfterResponse = extractionId;
+    return reply.status(202).send(await uploadResponse(documentId));
   });
 
   app.post("/documents/:id/versions", async (request, reply): Promise<UploadResponse> => {
     const { id } = documentParamsSchema.parse(request.params);
     const file = requirePdf(await readUploadForm(request));
-    await addVersion(prisma, id, file.bytes);
+    request.enqueueAfterResponse = await addVersion(prisma, id, file.bytes);
     return reply.status(202).send(await uploadResponse(id));
   });
 
   // Same 202 { document } shape as an upload; status is 'queued' again.
-  // TODO(worker step): enqueue { extractionId } to BullMQ after commit, best effort.
   app.post("/documents/:id/retry", async (request, reply): Promise<UploadResponse> => {
     const { id } = documentParamsSchema.parse(request.params);
-    await retryExtraction(prisma, id);
+    request.enqueueAfterResponse = await retryExtraction(prisma, id);
     return reply.status(202).send(await uploadResponse(id));
   });
 

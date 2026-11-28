@@ -49,11 +49,11 @@ export function titleFrom(explicit: string | undefined, filename: string): strin
   return (title || "Untitled").slice(0, 200);
 }
 
-/** POST /documents: document + version 1 + queued extraction, atomically. Returns the document id. */
+/** POST /documents: document + version 1 + queued extraction, atomically. */
 export async function createDocument(
   prisma: PrismaClient,
   input: { type: string; title: string; pdf: PdfBytes },
-): Promise<string> {
+): Promise<{ documentId: string; extractionId: string }> {
   const known = await prisma.documentType.findUnique({ where: { key: input.type } });
   if (!known) throw badRequest("unknown_type", `Unknown document type '${input.type}'`);
 
@@ -65,8 +65,8 @@ export async function createDocument(
       data: { documentId: document.id, versionNo: 1, pdf: input.pdf, sha256: sha256(input.pdf) },
     });
     await tx.document.update({ where: { id: document.id }, data: { currentVersionId: version.id } });
-    await tx.extraction.create({ data: { documentVersionId: version.id } });
-    return document.id;
+    const extraction = await tx.extraction.create({ data: { documentVersionId: version.id } });
+    return { documentId: document.id, extractionId: extraction.id };
   });
 }
 
@@ -74,10 +74,10 @@ export async function createDocument(
  * POST /documents/:id/versions. The document row lock serializes concurrent
  * uploads, so version numbers never collide and exactly one extraction stays
  * active: every queued/extracting one on an older version becomes superseded,
- * which also fails that worker's fenced commit.
+ * which also fails that worker's fenced commit. Returns the new extraction id.
  */
-export async function addVersion(prisma: PrismaClient, documentId: string, pdf: PdfBytes): Promise<void> {
-  await prisma.$transaction(async (tx) => {
+export async function addVersion(prisma: PrismaClient, documentId: string, pdf: PdfBytes): Promise<string> {
+  return prisma.$transaction(async (tx) => {
     if (!(await lockDocument(tx, documentId))) throw notFound(`Document ${documentId} not found`);
 
     await tx.$executeRaw`
@@ -96,6 +96,7 @@ export async function addVersion(prisma: PrismaClient, documentId: string, pdf: 
       data: { documentId, versionNo: next, pdf, sha256: sha256(pdf) },
     });
     await tx.document.update({ where: { id: documentId }, data: { currentVersionId: version.id } });
-    await tx.extraction.create({ data: { documentVersionId: version.id } });
+    const extraction = await tx.extraction.create({ data: { documentVersionId: version.id } });
+    return extraction.id;
   });
 }
