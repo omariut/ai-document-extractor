@@ -8,8 +8,17 @@ export {
   type ExtractionResult,
   type LlmCallRecord,
 } from "./extract.js";
-export { FakeChatModel, fakeProvider } from "./fake.js";
+export { FakeChatModel, fakeProvider, type FakeReply } from "./fake.js";
 export { createAnthropicProvider, DEFAULT_MODEL, type LlmProvider } from "./model.js";
 export { parsePdf } from "./pdf.js";
 export { costUsd, PRICES_PER_MILLION } from "./pricing.js";
 export { buildPrompt, SYSTEM_PROMPT, type FieldToExtract, type Prompt } from "./prompt.js";
+export {
+  createExtractionQueue,
+  enqueueExtraction,
+  EXTRACTION_QUEUE,
+  extractionJobSchema,
+  producerConnection,
+  workerConnection,
+  type ExtractionJob,
+} from "./queue.js";
