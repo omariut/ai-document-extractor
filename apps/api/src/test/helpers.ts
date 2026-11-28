@@ -3,22 +3,25 @@
 // tested before the worker exists. Test setup only; the app never writes this way.
 import { inject } from "vitest";
 import type { FastifyInstance } from "fastify";
-import { createPrisma, type PrismaClient } from "@extractor/db";
+import { createPdfStore, createPrisma, type PdfStore, type PrismaClient } from "@extractor/db";
 import { buildApp, type AppDeps } from "../app.js";
 
 export interface TestApp {
   app: FastifyInstance;
   prisma: PrismaClient;
+  pdfs: PdfStore;
   close(): Promise<void>;
 }
 
-export async function testApp(deps: Omit<AppDeps, "prisma"> = {}): Promise<TestApp> {
+export async function testApp(deps: Omit<AppDeps, "prisma" | "pdfs"> = {}): Promise<TestApp> {
   const prisma = createPrisma(inject("databaseUrl"));
-  const app = buildApp({ prisma, ...deps });
+  const pdfs = createPdfStore(inject("pdfDir"));
+  const app = buildApp({ prisma, pdfs, ...deps });
   await app.ready();
   return {
     app,
     prisma,
+    pdfs,
     close: async () => {
       await app.close();
       await prisma.$disconnect();
@@ -55,8 +58,7 @@ export async function insertVersion(
     data: {
       documentId,
       versionNo,
-      pdf: Buffer.from("%PDF-1.4 test"),
-      sha256: `test-${versionNo}`,
+      sha256: `test-${versionNo}`, // no file: these tests never read the PDF
       parsedText: `parsed text v${versionNo}`,
     },
   });

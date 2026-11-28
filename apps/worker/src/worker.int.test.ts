@@ -17,7 +17,7 @@ import { claim, commitValues, loadJob, markFailed } from "./db.js";
 import { silentLogger } from "./log.js";
 import { processExtraction, type ProcessDeps } from "./process.js";
 import { reconcile } from "./reconciler.js";
-import { fixture, hookedProvider, INVOICE_REPLY, queuedDocument } from "./test/helpers.js";
+import { fixture, hookedProvider, INVOICE_REPLY, queuedDocument, testPdfs } from "./test/helpers.js";
 import { startWorker } from "./worker.js";
 
 let prisma: PrismaClient;
@@ -42,6 +42,7 @@ beforeEach(async () => {
 
 const deps = (provider: () => LlmProvider, workerId = "test-worker"): ProcessDeps => ({
   prisma,
+  pdfs: testPdfs(),
   provider,
   workerId,
   log: silentLogger,
@@ -183,6 +184,14 @@ describe("processExtraction", () => {
     expect(await processExtraction(deps(invoiceProvider), extractionId)).toBe("failed");
     expect(await extraction(extractionId)).toMatchObject({ status: "failed", errorCode: "parse_error" });
   });
+
+  it("fails with parse_error, not a crash, when the PDF file is missing from the store", async () => {
+    const { extractionId, versionId } = await queuedDocument(prisma, invoicePdf);
+    await prisma.documentVersion.update({ where: { id: versionId }, data: { sha256: "0".repeat(64) } });
+
+    expect(await processExtraction(deps(invoiceProvider), extractionId)).toBe("failed");
+    expect(await extraction(extractionId)).toMatchObject({ status: "failed", errorCode: "parse_error" });
+  });
 });
 
 // ── Reconciler ────────────────────────────────────────────────────────────────
@@ -237,6 +246,7 @@ describe("startWorker", () => {
   const start = () =>
     startWorker({
       prisma,
+      pdfs: testPdfs(),
       redisUrl: inject("redisUrl"),
       // The seeded queued docs get picked up too; their fake answers don't fit, so they fail. Harmless here.
       provider: invoiceProvider,
@@ -322,6 +332,7 @@ describe("FLUSHALL", () => {
     // A worker starting now rebuilds the queue from Postgres and finishes everything open.
     const worker = startWorker({
       prisma,
+      pdfs: testPdfs(),
       redisUrl: inject("redisUrl"),
       provider: invoiceProvider,
       log: silentLogger,

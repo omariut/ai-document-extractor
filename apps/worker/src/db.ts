@@ -40,14 +40,14 @@ export interface Job {
   documentId: string;
   documentType: string;
   versionId: string;
-  pdf: Uint8Array;
+  sha256: string; // PdfStore key
   parsedText: string | null;
 }
 
 export async function loadJob(prisma: PrismaClient, extractionId: string): Promise<Job> {
   const [row] = await prisma.$queryRaw<Job[]>`
     SELECT d.id AS "documentId", d.document_type AS "documentType", v.id AS "versionId",
-           v.pdf, v.parsed_text AS "parsedText"
+           v.sha256, v.parsed_text AS "parsedText"
       FROM extractions e
       JOIN document_versions v ON v.id = e.document_version_id
       JOIN documents d ON d.id = v.document_id

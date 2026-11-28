@@ -6,7 +6,7 @@ import { createPrisma, type PrismaClient } from "@extractor/db";
 import { fakeProvider, type FakeReply } from "@extractor/extraction";
 import { silentLogger } from "./log.js";
 import { processExtraction } from "./process.js";
-import { fixture, INVOICE_V1_REPLY, INVOICE_V2_REPLY, newVersion, queuedDocument } from "./test/helpers.js";
+import { fixture, INVOICE_V1_REPLY, INVOICE_V2_REPLY, newVersion, queuedDocument, testPdfs } from "./test/helpers.js";
 
 let prisma: PrismaClient;
 let v1Pdf: Buffer;
@@ -22,7 +22,7 @@ afterAll(async () => {
 });
 
 const run = async (extractionId: string, reply: FakeReply) => {
-  const deps = { prisma, provider: () => fakeProvider(reply), workerId: "test-worker", log: silentLogger };
+  const deps = { prisma, pdfs: testPdfs(), provider: () => fakeProvider(reply), workerId: "test-worker", log: silentLogger };
   expect(await processExtraction(deps, extractionId)).toBe("extracted");
 };
 

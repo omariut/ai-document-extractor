@@ -29,6 +29,8 @@ FROM node:24-alpine AS node-runtime
 ENV NODE_ENV=production
 WORKDIR /app
 COPY --from=deployer /prod .
+# A fresh named volume copies this dir's owner, so the non-root user can write PDFs.
+RUN mkdir -p /data/pdfs && chown node:node /data/pdfs
 USER node
 CMD ["node", "dist/main.js"]
 
@@ -37,6 +39,7 @@ CMD ["node", "dist/main.js"]
 #     from the build context.
 FROM builder AS migrate
 COPY fixtures /repo/fixtures
+RUN mkdir -p /data/pdfs && chown node:node /data/pdfs
 WORKDIR /repo/packages/db
 CMD ["sh", "-c", "pnpm prisma migrate deploy && node dist/seed.js"]
 

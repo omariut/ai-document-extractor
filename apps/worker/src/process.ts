@@ -1,5 +1,5 @@
 // One job: claim → parse (once) → LLM → validate → fenced commit (ARCHITECTURE.md §4).
-import type { PrismaClient } from "@extractor/db";
+import type { PdfStore, PrismaClient } from "@extractor/db";
 import {
   ExtractionError,
   extract,
@@ -22,6 +22,7 @@ import type { Logger } from "./log.js";
 
 export interface ProcessDeps {
   prisma: PrismaClient;
+  pdfs: PdfStore;
   /** Called per job, so a missing API key fails that extraction (llm_not_configured) instead of the worker. */
   provider: () => LlmProvider;
   workerId: string;
@@ -71,7 +72,7 @@ async function run(deps: ProcessDeps, fence: Fence): Promise<Outcome> {
   if (text === null) {
     let parsed: string;
     try {
-      parsed = await parsePdf(job.pdf);
+      parsed = await parsePdf(await deps.pdfs.get(job.sha256)); // a missing file fails here too
     } catch (error) {
       throw new ExtractionError("parse_error", `The PDF could not be read: ${String(error)}`, undefined, {
         cause: error,

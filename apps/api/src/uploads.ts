@@ -1,8 +1,8 @@
-// Upload write path (ARCHITECTURE.md §4): one transaction commits the version and
-// a queued extraction; nothing here waits on parsing or the LLM.
-import { createHash } from "node:crypto";
+// Upload write path (ARCHITECTURE.md §4): the PDF goes to the PdfStore first, then
+// one transaction commits the version and a queued extraction. Nothing here waits
+// on parsing or the LLM.
 import type { FastifyRequest } from "fastify";
-import type { PrismaClient } from "@extractor/db";
+import type { PdfStore, PrismaClient } from "@extractor/db";
 import { badRequest, notFound } from "./errors.js";
 import { lockDocument } from "./locks.js";
 
@@ -28,20 +28,16 @@ export async function readUploadForm(request: FastifyRequest): Promise<UploadFor
   return form;
 }
 
-export type PdfBytes = Uint8Array<ArrayBuffer>; // Prisma 7's Bytes type
-
 /** The uploaded PDF, or a 400 if it's missing or not a PDF. */
-export function requirePdf(form: UploadForm): { bytes: PdfBytes; filename: string } {
+export function requirePdf(form: UploadForm): { bytes: Uint8Array; filename: string } {
   if (!form.file || form.file.bytes.length === 0) {
     throw badRequest("file_required", "Attach a PDF in the 'file' field");
   }
   if (!form.file.bytes.subarray(0, 5).equals(Buffer.from("%PDF-"))) {
     throw badRequest("not_a_pdf", "The uploaded file is not a PDF");
   }
-  return { bytes: new Uint8Array(form.file.bytes), filename: form.file.filename };
+  return { bytes: form.file.bytes, filename: form.file.filename };
 }
-
-const sha256 = (bytes: PdfBytes): string => createHash("sha256").update(bytes).digest("hex");
 
 /** 'invoice-001.pdf' → 'invoice-001' */
 export function titleFrom(explicit: string | undefined, filename: string): string {
@@ -52,17 +48,19 @@ export function titleFrom(explicit: string | undefined, filename: string): strin
 /** POST /documents: document + version 1 + queued extraction, atomically. */
 export async function createDocument(
   prisma: PrismaClient,
-  input: { type: string; title: string; pdf: PdfBytes },
+  pdfs: PdfStore,
+  input: { type: string; title: string; pdf: Uint8Array },
 ): Promise<{ documentId: string; extractionId: string }> {
   const known = await prisma.documentType.findUnique({ where: { key: input.type } });
   if (!known) throw badRequest("unknown_type", `Unknown document type '${input.type}'`);
+  const sha256 = await pdfs.put(input.pdf); // before the commit, so a committed row always has its file
 
   return prisma.$transaction(async (tx) => {
     const document = await tx.document.create({
       data: { documentType: input.type, title: input.title },
     });
     const version = await tx.documentVersion.create({
-      data: { documentId: document.id, versionNo: 1, pdf: input.pdf, sha256: sha256(input.pdf) },
+      data: { documentId: document.id, versionNo: 1, sha256 },
     });
     await tx.document.update({ where: { id: document.id }, data: { currentVersionId: version.id } });
     const extraction = await tx.extraction.create({ data: { documentVersionId: version.id } });
@@ -76,7 +74,13 @@ export async function createDocument(
  * active: every queued/extracting one on an older version becomes superseded,
  * which also fails that worker's fenced commit. Returns the new extraction id.
  */
-export async function addVersion(prisma: PrismaClient, documentId: string, pdf: PdfBytes): Promise<string> {
+export async function addVersion(
+  prisma: PrismaClient,
+  pdfs: PdfStore,
+  documentId: string,
+  pdf: Uint8Array,
+): Promise<string> {
+  const sha256 = await pdfs.put(pdf); // an unknown document leaves an unused file: harmless
   return prisma.$transaction(async (tx) => {
     if (!(await lockDocument(tx, documentId))) throw notFound(`Document ${documentId} not found`);
 
@@ -93,7 +97,7 @@ export async function addVersion(prisma: PrismaClient, documentId: string, pdf: 
         FROM document_versions WHERE document_id = ${documentId}::uuid`;
 
     const version = await tx.documentVersion.create({
-      data: { documentId, versionNo: next, pdf, sha256: sha256(pdf) },
+      data: { documentId, versionNo: next, sha256 },
     });
     await tx.document.update({ where: { id: documentId }, data: { currentVersionId: version.id } });
     const extraction = await tx.extraction.create({ data: { documentVersionId: version.id } });

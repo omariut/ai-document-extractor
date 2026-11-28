@@ -54,13 +54,13 @@ describe("POST /documents", () => {
       progress: { pending: 0, approved: 0, corrected: 0, carriedOver: 0, gaps: 0 },
     });
 
-    // The bytes are stored as uploaded, with one queued extraction that no worker has claimed.
+    // The bytes are stored as uploaded (in the PdfStore, keyed by sha256), with one queued extraction that no worker has claimed.
     const version = await t.prisma.documentVersion.findFirstOrThrow({
       where: { documentId: document.id },
       include: { extractions: true },
     });
-    expect(Buffer.from(version.pdf).equals(invoicePdf)).toBe(true);
     expect(version.sha256).toBe(createHash("sha256").update(invoicePdf).digest("hex"));
+    expect(Buffer.from(await t.pdfs.get(version.sha256)).equals(invoicePdf)).toBe(true);
     expect(version.parsedText).toBeNull();
     expect(version.extractions).toEqual([expect.objectContaining({ status: "queued", attempt: 0 })]);
 

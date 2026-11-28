@@ -112,8 +112,7 @@ CREATE TABLE document_versions (
   id           uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   document_id  uuid NOT NULL REFERENCES documents(id),
   version_no   int  NOT NULL,
-  pdf          bytea NOT NULL,
-  sha256       text  NOT NULL,
+  sha256       text  NOT NULL,                  -- key of the PDF file in the PdfStore (PDF_DIR)
   parsed_text  text,                             -- written once by the worker
   created_at   timestamptz NOT NULL DEFAULT now(),
   UNIQUE (document_id, version_no)
@@ -242,18 +241,19 @@ Adding a data type means one registry entry. No migration.
 ### What lives where
 | Postgres (durable, the truth) | Redis (disposable) |
 |---|---|
-| Documents, versions, PDFs, parsed text | BullMQ job: `{ extractionId }` |
+| Documents, versions (with each PDF's sha256), parsed text | BullMQ job: `{ extractionId }` |
 | Extraction status, attempts, leases, errors | Delivery, worker concurrency |
 | Values, reviews, LLM prompts and responses | Nothing a user can see |
 
 ### Upload: `POST /documents`, `POST /documents/:id/versions`
-1. One transaction does all of this:
-   - insert the version (PDF bytes, sha256),
+1. Write the PDF to the PdfStore (`PDF_DIR`, a Docker volume), named by its sha256. This happens before the commit, so a committed row always has its file; a failed commit leaves an unused file, which is harmless.
+2. One transaction does all of this:
+   - insert the version (sha256, the file's key),
    - set `documents.current_version_id`,
    - mark any `queued`/`extracting` extraction of an older version `superseded`,
    - insert the new `queued` extraction.
-2. After commit, enqueue `jobId = extraction.id` as a best effort.
-3. Return `202` with the document right away. Parsing and the LLM call both happen in the worker.
+3. After commit, enqueue `jobId = extraction.id` as a best effort.
+4. Return `202` with the document right away. Parsing and the LLM call both happen in the worker.
 
 If the enqueue fails, nothing is lost: the `queued` row is the intent, and the reconciler delivers it.
 
@@ -466,7 +466,7 @@ A retry, a crash recovery or a double-clicked retry can only ever produce one se
 
 **What actually needs work at scale:**
 - **LLM throughput and cost:** 10k documents × about 10 s is about 28 hours one at a time. Fix: worker concurrency, the BullMQ rate limiter, and tracking spend per document.
-- **Storage:** PDFs move to S3/GCS, and `parsed_text` moves to its own table.
+- **Storage:** PDFs move from the Docker volume to S3/GCS: a second `PdfStore` with the same `put`/`get`, and the files copy over under the same sha256 keys (no migration). `parsed_text` moves to its own table.
 - **`llm_calls`:** partition by month and archive raw responses.
 - **Query hygiene:** keep the list and progress queries in raw SQL (avoid Prisma `include` fan-out), or store progress counts on the version row.
 - **Searching by field value:** if it becomes a product feature, add per-type materialized views pivoted from `extracted_values`.

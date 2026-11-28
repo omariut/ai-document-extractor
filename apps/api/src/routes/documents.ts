@@ -8,7 +8,7 @@ import {
   type Progress,
   type UploadResponse,
 } from "@extractor/contracts";
-import type { PrismaClient } from "@extractor/db";
+import type { PdfStore, PrismaClient } from "@extractor/db";
 import { badRequest, notFound } from "../errors.js";
 import {
   decodeCursor,
@@ -22,9 +22,9 @@ import {
 import { retryExtraction } from "../retry.js";
 import { addVersion, createDocument, readUploadForm, requirePdf, titleFrom } from "../uploads.js";
 
-export const documentRoutes: FastifyPluginAsync<{ prisma: PrismaClient }> = async (
+export const documentRoutes: FastifyPluginAsync<{ prisma: PrismaClient; pdfs: PdfStore }> = async (
   app,
-  { prisma },
+  { prisma, pdfs },
 ) => {
   app.get("/documents", async (request): Promise<DocumentListResponse> => {
     const { limit, cursor } = documentListQuerySchema.parse(request.query);
@@ -86,7 +86,7 @@ export const documentRoutes: FastifyPluginAsync<{ prisma: PrismaClient }> = asyn
     if (!type) throw badRequest("type_required", "Send the document type in the 'type' field");
     const file = requirePdf(form);
 
-    const { documentId, extractionId } = await createDocument(prisma, {
+    const { documentId, extractionId } = await createDocument(prisma, pdfs, {
       type,
       title: titleFrom(form.fields.title, file.filename),
       pdf: file.bytes,
@@ -98,7 +98,7 @@ export const documentRoutes: FastifyPluginAsync<{ prisma: PrismaClient }> = asyn
   app.post("/documents/:id/versions", async (request, reply): Promise<UploadResponse> => {
     const { id } = documentParamsSchema.parse(request.params);
     const file = requirePdf(await readUploadForm(request));
-    request.enqueueAfterResponse = await addVersion(prisma, id, file.bytes);
+    request.enqueueAfterResponse = await addVersion(prisma, pdfs, id, file.bytes);
     return reply.status(202).send(await uploadResponse(id));
   });
 

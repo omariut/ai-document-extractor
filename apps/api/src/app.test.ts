@@ -1,13 +1,13 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { errorResponseSchema, healthResponseSchema } from "@extractor/contracts";
-import { createPrisma } from "@extractor/db";
+import { createPdfStore, createPrisma } from "@extractor/db";
 import { z } from "zod";
 import { buildApp } from "./app.js";
 import { badRequest } from "./errors.js";
 
 // No query runs in these tests, so the pg pool never opens a connection.
 const prisma = createPrisma("postgres://unused:unused@127.0.0.1:1/unused");
-const app = buildApp({ prisma });
+const app = buildApp({ prisma, pdfs: createPdfStore("/nonexistent") }); // no upload reaches the store
 
 beforeAll(async () => {
   app.get("/test/http-error", async () => {

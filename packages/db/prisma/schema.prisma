@@ -90,8 +90,7 @@ model DocumentVersion {
   id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   documentId String   @map("document_id") @db.Uuid
   versionNo  Int      @map("version_no")
-  pdf        Bytes
-  sha256     String
+  sha256     String   // key of the PDF file in the PdfStore (PDF_DIR)
   parsedText String?  @map("parsed_text") // written once by the worker
   createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
 
