@@ -288,7 +288,7 @@ A retry, a crash recovery or a double-clicked retry can only ever produce one se
 
 ### Failures
 - Postgres owns retry policy. BullMQ is set to `attempts: 1` and is only the delivery channel.
-- Transient LLM errors (429, 5xx, timeouts) get the SDK's retries inside the job.
+- Transient LLM errors (429, 5xx, timeouts) get LangChain's built-in retries inside the job.
 - After that, or for parse errors, schema-invalid output or a missing API key, the extraction becomes `failed` with `error_code` and `error_message`, and that's shown in the UI.
 - `POST /documents/:id/retry` inserts a new `queued` extraction for the current version, so earlier failed attempts stay visible as history.
 
@@ -302,7 +302,7 @@ A retry, a crash recovery or a double-clicked retry can only ever produce one se
 |---|---|
 | `docker compose restart` mid-extraction | The worker comes back and the lease expires; the extraction is requeued and completes. |
 | Worker killed mid-extraction | Same as a restart. |
-| `FLUSHALL` + restart | Every job is gone; within about 30 s, every queued or expired extraction is re-enqueued from Postgres. |
+| `FLUSHALL` + restart | Every job is gone; every queued or expired extraction is re-enqueued from Postgres. A mid-flight one takes about a minute (30 s lease expiry + up to 30 s until the next reconciler pass). |
 | API down while Redis is fine | Nothing is in flight; uploads are just unavailable. |
 | Redis down during an upload | The rows are committed and the enqueue fails; the reconciler delivers once Redis is back. |
 | Postgres down | The worker can't claim or commit. Jobs fail delivery and the reconciler re-sends them later. No state is split between the two stores, because Redis never holds results. |

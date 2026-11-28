@@ -1,130 +1,209 @@
-# Take-Home Assignment — Senior Full Stack Engineer, Lomi Labs
+# AI Document Extractor
 
-Thanks for making it to this stage. This assignment is a miniature of the kind of system you'd build with us: PDF documents go in, an LLM extracts structured values, and a human reviews every value before it's trusted — including when a document comes back revised.
+PDFs go in, an LLM pulls out values with a verbatim quote as evidence, and a person reviews every value. When a revised version of a document comes in, reviews whose evidence didn't change carry over, and only the changed values go back for review.
 
-**Deadline: Saturday 28 November 2026 at 23:59 UTC.**
-
-We'd rather see a smaller thing done well than everything half-done. If you run out of time, cut scope deliberately and say so in your README — knowing what to cut is part of what we're evaluating.
-
-A note before you start: some decisions in this brief are deliberately left open, and some of the options we mention are deliberately tempting. There is no single correct architecture — but every choice you make is part of the evaluation.
+This README is the short tour. The full design (tables, SQL, the reasons behind each choice) is in **[ARCHITECTURE.md](ARCHITECTURE.md)**. Repo rules for coding agents are in [CLAUDE.md](CLAUDE.md).
 
 ---
 
-## The problem
+## 1. Run it
 
-Our clients send us documents as PDFs (invoices, leases, reports). We extract key values from them with an LLM, but extraction is never trusted blindly: a reviewer checks each extracted value against the exact passage it came from and approves or corrects it. And documents change — a client sends a revised version, and the work already reviewed must not be thrown away.
-
-Build a small app that does this end to end:
-
-1. **Ingest** a PDF document.
-2. **Extract** values from it with an LLM.
-3. **Review** each value in a web UI — see it beside its source quote, approve it or correct it.
-4. **Re-extract** when a new version of the document arrives — carrying over reviews whose evidence didn't change.
-
-## What we provide
-
-The `fixtures/` folder in this repo:
-
-- `fixtures/documents/` — four sample PDFs: an invoice, a **revised version of the same invoice**, a lease excerpt, and a market report excerpt.
-- `fixtures/documents.json` — the manifest: each document's id, type, title, and versions. Seed only version 1 of each document; the invoice's version 2 exists so you (and we) can exercise re-extraction by uploading it.
-- `fixtures/expected-fields.json` — the fields to extract per document type.
-
-## What you build
-
-### 0. A monorepo
-
-Structure the project as a **single monorepo managed with Turborepo** (on top of pnpm or yarn workspaces), with a task pipeline that actually does something — build, test, and lint wired through `turbo.json`, not a decorative config. How you split it into packages and where you draw the boundaries is entirely up to you, and it's part of what we evaluate. One `docker compose up` at the repo root must still start everything.
-
-### 1. API (Node.js + TypeScript)
-
-- `POST /documents` — upload a PDF (type + file).
-- `POST /documents/:id/versions` — upload a new PDF for an existing document.
-- `GET /documents/:id` — current version, status (`queued`, `extracting`, `extracted`, `failed`), and the extracted values once ready.
-- `POST /values/:id/review` — approve a value as-is, or correct it. Whether a correction replaces the value or lives beside it as an annotation is your call — pick one model and keep the API and UI consistent with it.
-- `GET /documents/:id/progress` — counts of pending / approved / corrected / carried-over values.
-
-Express, Nest, Fastify — your choice. **Postgres is the system of record** for documents, values, and reviews. **Extraction work runs through a Redis-backed job queue** (BullMQ or similar). Draw the Redis/Postgres line carefully: Redis coordinates work; anything that must survive — extracted values, reviews, job outcomes a user can see — lives in Postgres. Where exactly you put that line, and how the two stay consistent when one of them fails, is part of what we evaluate.
-
-### 2. Extraction: PDF → LLM
-
-The extraction itself is **LLM-based — this is not optional**. Parse the PDF's text (any library you like), send it to an LLM (Anthropic, OpenAI, or any provider with structured output — your choice), and ask for the document type's expected fields.
-
-How extraction runs is yours to design, but these behaviors are required and we test them:
-
-- **Uploading must feel instant.** `POST /documents` responds right away; extraction takes as long as the LLM takes, and the UI shows the document's status while it's underway. An upload must never wait for the LLM.
-- **A restart must not lose work.** If we `docker compose restart` (or kill a container) mid-extraction, the system comes back and the document either completes or is visibly retryable — never stuck in `extracting` forever, never silently lost.
-- **Extracting the same document version twice must not duplicate values** — however the second run happens (a retry, a crash recovery, an impatient user).
-- **A failure is a state, not an exception.** An LLM or parsing error leaves the document visibly `failed` and retryable.
-- **A Redis flush is not a disaster.** If we run `FLUSHALL` on Redis and restart the stack, no extracted value, review, or visible job outcome is lost, and any document that was mid-extraction ends up completed or visibly retryable — never stuck. We will do this.
-
-And for the extraction's output:
-
-- **Each extracted value must carry its evidence**: the exact passage of the document it came from. You must **validate that the quoted evidence actually appears verbatim in the parsed text of the version being extracted** — a value whose evidence doesn't appear there is stored as a **gap** (`value: null`, with a reason), never kept. This is your hallucination defense, and we test it.
-- A field the LLM can't find is a **gap with a reason**, never a guess.
-- Whether you store each version's parsed text or re-parse on demand is your call — but evidence validation and the review UI for version N must always work against version N's text, including after version N+1 exists.
-- The sample documents are a page each — a full test cycle costs well under a dollar on any mainstream model. Keep the prompt and the raw LLM response stored or logged per extraction so it's debuggable.
-
-### 3. Re-extraction and review carry-over
-
-When a new version of a document is uploaded and extracted:
-
-- A value whose **evidence is unchanged** between versions keeps its review (approval or correction) and is marked **carried over**.
-- A value whose evidence **changed** goes back to **pending**, with the previous version's value and review shown beside it so the reviewer sees what changed.
-- Nothing from the old version is deleted: earlier versions and their reviews remain queryable.
-- A new version can arrive **while the previous one is still extracting**. Decide what happens — reject, queue, supersede — and document it. We will try it.
-
-Deciding what "unchanged" means — and making it hold up when the whole document's text shifts around — is yours to design. Explain your approach in the README. The revised invoice in `fixtures/` changes two fields and leaves the rest alone; after uploading it, a reviewer should have exactly the changed values to re-review.
-
-### 4. Review UI (React — Next.js or Vite, your choice)
-
-- A document list with extraction status, current version, and review progress. Whether the UI polls, streams, or refreshes on demand is your call — pick what this problem actually needs and say why.
-- A document detail view: each extracted value shown **beside its source quote** (highlighting the quote within the document text is a nice touch, not a requirement).
-- Approve / correct actions per value. Corrections need a value and optionally a note.
-- Gaps visible with their reasons, never hidden.
-- After a re-extraction: carried-over values distinguishable from newly pending ones, and changed values showing their previous value and review.
-
-Polish matters less than clarity: a reviewer should understand what needs their attention within five seconds of opening the page.
-
-### 5. Running locally
+You need Docker and an Anthropic API key.
 
 ```sh
+cp .env.example .env        # then set ANTHROPIC_API_KEY
 docker compose up
 ```
 
-at the repo root must start everything your system needs, run migrations, and seed version 1 of the sample documents from `fixtures/` so we can click around immediately.
-If you are able to deploy, share us the live link.
+This starts Postgres, Redis, the API, the worker and the web app. It runs the migrations and seeds version 1 of the three sample documents from `fixtures/`, each with a queued extraction.
 
-### 6. Tests
+| Service | URL |
+|---|---|
+| Web | http://localhost:3000 |
+| API | http://localhost:8000 |
+| Postgres | `localhost:55432` (user `app`, password `app`, db `extractor`) |
+| Redis | `localhost:56379` |
 
-Test what's most likely to break.
+Without a key, the seeded documents end up `failed` with `llm_not_configured`. They don't hang. Add the key, restart, and click **Retry**.
 
-### 7. README
+### What to click first
 
-Short, written for an engineer joining the project:
+1. Open http://localhost:3000. The three documents go `queued` → `extracting` → `extracted` within a few seconds.
+2. Open the **invoice**. Each value sits beside the quote it came from. Approve a few and correct one (with a note).
+3. Open the **market report**. `median_household_income` isn't in the document, so it shows as a gap with its reason.
+4. Back on the list, use **Upload new version** on the invoice and pick `fixtures/documents/invoice-001.v2.pdf`.
+5. Open the invoice again. **Exactly two values need review** (`due_date` and `total_amount`), each showing the old value and its review beside the new one. The other three are marked **carried over** and keep your approvals and correction. The version switcher shows v1, read-only.
 
-- How to run it and what to click first.
-- How the monorepo is laid out and why.
-- Your schema and why — especially how versions, values, and reviews relate.
-- How extraction is coordinated: what lives in Redis, what lives in Postgres, and how they stay consistent when one fails.
-- The open decisions this brief left you, what you chose, and why.
-- What you cut for time, and what you'd do next.
-- Anything you'd change at 10,000 documents.
+To try the failure cases: `docker compose restart worker` or `docker compose exec redis redis-cli FLUSHALL` in the middle of an extraction. Within about a minute the document completes or shows as failed with a Retry button: the 30 s lease has to expire, then the next reconciler pass (every 30 s) picks it up. It never stays stuck in `extracting`.
 
-## Rules
+### Running on the host
 
-- **AI coding tools are allowed and expected** — we use them daily. You own every line you submit: the interview digs into your design decisions, and "the AI wrote that part" is not an answer we can hire on. You should submit your coding agent session logs along with the code.
-  - _Getting your logs from Claude Code:_ every session is saved as a JSONL file under `~/.claude/projects/<your-project-folder>/` — copy the `.jsonl` files for the sessions you used. Alternatively, run `/export` inside a session to save that conversation as a readable file. Other tools (Cursor, Codex, etc.): export or copy whatever session history the tool provides.
-  - _Where to put them:_ upload the exported log(s) to a **public GitHub Gist** ([gist.github.com](https://gist.github.com)) — one gist, one file per session — and submit the gist link. Don't attach raw `.jsonl` files and don't commit them into the repo.
-- **Any libraries you like.** Prisma, Drizzle, raw SQL; any PDF parser; any LLM SDK. Choose what you'd defend.
+```sh
+pnpm install
+docker compose up -d postgres redis migrate
+pnpm dev                     # API :8000, worker, web :3000 (reads .env)
+```
 
-## Submitting
+| Command | What it does |
+|---|---|
+| `pnpm turbo build \| test \| lint \| typecheck` | The Turbo pipeline (builds upstream packages and generates the Prisma client first). |
+| `pnpm test:integration` | Testcontainers suites for the API and worker against real `postgres:17` and `redis:8`. Needs Docker. |
+| `pnpm eval` | Runs the three fixtures through the real LLM and scores them (see §8). About $0.02. |
+| `pnpm --filter @extractor/extraction extract fixtures/documents/invoice-001.pdf invoice` | One PDF through the real LLM; prints values, gaps, tokens and cost. |
 
-Submit everything at **[submit.lomilabs.ai](https://submit.lomilabs.ai)** — that portal is the only submission channel, so don't email it to us.
+---
 
-What to include:
+## 2. Monorepo layout
 
-1. **Code** — your git repo link, public or with access granted to us. If you deployed it, the live link too.
-2. **Coding agent session log** — the gist link from the Rules section above. Make sure the gist is public, not secret.
-3. **Explanation video — bonus, and it counts for a lot.** Not required, but a few minutes of you walking us through the app and talking through the decisions you made — what you chose, what you cut, what you'd do differently — tells us more than the code alone, and it's the best way to show the thinking behind it. Upload it to **[Loom](https://loom.com)**, **[Cap.so](https://cap.so)**, or **Google Drive**, and set sharing so **anyone with the link can view** it (on Drive: _Anyone with the link_ → _Viewer_). Open the link in an incognito window before you submit — a link only you can see is the same as no link.
+pnpm workspaces + Turborepo. Packages are named `@extractor/<dir>`.
 
-Double-check every link you submit resolves for someone who isn't you.
+```
+apps/
+  api/          Fastify. HTTP only: never parses PDFs or calls the LLM.
+  worker/       BullMQ consumer + reconciler. Its own process and container.
+  web/          Vite + React + TanStack Query, served by nginx.
+packages/
+  core/         Pure logic, no I/O: evidence check, carry-over matcher, value comparison, format hints.
+  db/           Prisma schema, hand-written SQL migrations, seed.
+  extraction/   PDF → text (unpdf), prompt built from field definitions, LLM client (Anthropic + fake), queue helper, eval.
+  contracts/    zod request/response schemas shared by the API and the web app.
+  config/       Shared tsconfig and ESLint config.
+```
+
+**Why these boundaries:**
+- **API and worker are separate apps.** They restart, scale and fail on their own, which is exactly what "kill a container mid-extraction" tests. An upload can never wait on the LLM, because the API has no LLM code.
+- **`core` has no I/O.** The logic most likely to be wrong (evidence matching, carry-over) is unit-tested in milliseconds.
+- **`contracts` is shared,** so the API and UI can't drift apart.
+- **No further splitting.** More packages would add config, not clearer boundaries.
+
+Turbo: `db:generate` runs before `build` and `typecheck`; `build` and `test` depend on `^build`; `lint` and `typecheck` are cached; integration tests are a separate uncached task. The Docker image uses `turbo prune`.
+
+---
+
+## 3. Schema
+
+Full DDL: [ARCHITECTURE.md §3](ARCHITECTURE.md#3-schema).
+
+```
+document ─1:N─► document_version ─1:N─► extraction ─1:N─► llm_call
+   │                 │
+   type ─► field_definitions        (at most one extraction per version reaches 'extracted')
+                     │
+                     └─1:N─► extracted_value ─1:N─► review (append-only)
+                               │                       │
+          previous_value_id ───┘                       └─ carried_from_review_id
+          (same field in the previous version)            (the review it was copied from)
+```
+
+- **Document types and fields are data** (`document_types`, `field_definitions`, seeded from `fixtures/expected-fields.json`). A new type or field is a row insert, not a migration. All values of all types live in one `extracted_values` table, so `reviews` has one real foreign key and full history.
+- **Versions are immutable.** Each one keeps its own PDF and `parsed_text`. Evidence checks for version N always use N's text, even after N+1 exists.
+- **An extraction is the durable job record:** status, attempt counter (also the fencing token), lease, error. Its `llm_calls` keep every prompt and raw response, failures included, with tokens and cost.
+- **Every requested field gets a value row.** A gap is a row with `value = null` and a `gap_reason`, never a missing row.
+- **Reviews are append-only.** A correction is a new review row beside the value; the LLM's value is never changed. The UI shows `corrected ?? extracted`. Review state (`pending`, `approved`, `corrected`, `carried_over`) is derived from the latest review, never stored.
+- **Values are stored as text.** `data_type` (`string | date | money | number | percent`) is a format hint for the prompt and the UI. Typed columns were designed and dropped: nothing in the brief needs them, and the evidence check works on text.
+
+---
+
+## 4. How extraction is coordinated
+
+**Postgres is the only source of truth. Redis only delivers work.** A Redis job carries `{ extractionId }` and nothing else, so anything in Redis can be lost and rebuilt from Postgres.
+
+| Postgres | Redis |
+|---|---|
+| Documents, versions, PDFs, parsed text | BullMQ job `{ extractionId }` |
+| Extraction status, attempts, leases, errors | Delivery and worker concurrency |
+| Values, reviews, LLM prompts and responses | Nothing a user can see |
+
+1. **Upload:** one transaction inserts the version, makes it current, supersedes any in-flight extraction of an older version, and inserts a `queued` extraction. The API returns `202`, then enqueues (job id = extraction id) as a best effort. If Redis is down, the `queued` row is still there.
+2. **Claim:** the worker moves the row to `extracting` with a 30 s lease and bumps `attempt`. If no row matches (duplicate delivery, superseded, already done), it drops the job. The lease is renewed every 10 s.
+3. **Extract:** parse the PDF (stored once), build the prompt from the field definitions, call the LLM, store the call in `llm_calls`, check each field's evidence.
+4. **Commit:** one transaction locks the document row, then sets `extracted` only `WHERE status='extracting' AND attempt=$myAttempt`. If that matches nothing (lease lost or superseded), the result is thrown away. Otherwise carry-over runs and the values are inserted. This is the only place values are written.
+5. **Reconciler** (in the worker, on boot and every 30 s): re-enqueues `queued` extractions that have no Redis job, and requeues `extracting` ones whose lease expired (up to 3 attempts, then `failed` with `worker_lost`).
+
+**When things fail:**
+
+| What happens | Result |
+|---|---|
+| Worker restarted or killed mid-extraction | Lease expires, reconciler requeues, extraction completes. |
+| `FLUSHALL` + restart | All jobs are gone; the reconciler re-enqueues from Postgres. An extraction that was mid-flight recovers in about a minute (30 s lease expiry + up to 30 s until the next reconciler pass). No value or review is lost, because none were in Redis. |
+| Same version extracted twice (retry, crash, double click) | Only one commit can pass the fencing check; `UNIQUE (version, field)` and "one `extracted` per version" back it up in the database. |
+| LLM or parse error | Extraction is `failed` with an `error_code` shown in the UI. **Retry** adds a new `queued` extraction; the failed one stays as history. |
+| PDF has no text layer (e.g. a scan) | Fails with `no_text` before any LLM call. OCR is a cut. |
+| Text longer than 100,000 characters | Fails with `text_too_long` before any LLM call. We don't cut the text, because fields in the dropped part would come back as false "not found" gaps. |
+| Redis down during upload | Rows are committed; the reconciler delivers once Redis is back. |
+
+---
+
+## 5. Decisions the brief left open
+
+| Question | Choice | Why |
+|---|---|---|
+| Correction: replace or annotate? | **Annotate.** A correction is a new review row; the extracted value never changes. | The LLM's output stays auditable, and reviews stay append-only. |
+| New version while the old one is extracting? | **Supersede.** The new version becomes current; the old extraction is marked `superseded`, and if its worker finishes anyway, the fenced commit discards the result. | The newest upload wins and nobody reviews a stale version. The superseded version stays stored. |
+| What does "unchanged" mean? | Same normalized value **and** the previous version's quote still appears verbatim in the new text (at least 8 characters). | It compares content, not position, so text shifting around doesn't matter. It doesn't need the LLM to pick the same quote twice. It errs toward re-review, never toward carrying over a wrong approval. Gaps never carry over. |
+| Store parsed text or re-parse? | **Store it** on the version, written once. | Version N's evidence and highlighting always use N's exact text. |
+| Poll, stream or refresh? | **Poll every 2 s, only while a visible document is `queued` or `extracting`.** | Status changes a few times per document, for a single user. SSE would add pub/sub and reconnect logic for nothing. |
+| Where do retries live? | **Postgres.** BullMQ has `attempts: 1`; LangChain's built-in retries handle transient LLM errors inside the job. | One place owns retry state, and it survives a Redis flush. |
+| Reviews on an old version? | **Rejected with `409`.** Old versions stay readable. | Carry-over reads the baseline under a lock; allowing edits to it would race. |
+| LLM provider and model | Anthropic via LangChain, structured output; `LLM_MODEL` defaults to Claude Sonnet 5.5. | We already had a key. Haiku also scores 16/16 at ~13× lower cost (§8), so a deploy would set `LLM_MODEL=claude-haiku-5-5`. |
+| How do we know the extraction is good? | **An evaluator** (`pnpm eval`), even though the brief doesn't ask for one. It runs the fixtures through the real LLM and checks every field against expected values, gaps included (§8). | Any LLM feature needs evals. Without one, a prompt or model change is a guess. It's how we know Haiku is good enough (16/16 at ~13× lower cost). |
+| Hallucination defense | Evidence must appear verbatim (only whitespace collapsed) in that version's text, or the field becomes a gap with `evidence_not_in_text`. | Required by the brief, and cheap to check. |
+
+---
+
+## 6. Tests
+
+What's most likely to break is tested hardest:
+
+- **`core` unit tests:** evidence matching (line breaks, an invented quote becomes a gap), value comparison, the carry-over matrix.
+- **API integration tests** (Testcontainers Postgres): uploads, supersede under concurrency, read endpoints, reviews (`409` on old versions), retry, enqueue after the response.
+- **Worker integration tests** (Testcontainers Postgres + Redis, fake LLM): duplicate delivery gives one set of values, a zombie worker's commit is rejected, `FLUSHALL` recovery, expired lease requeued then failed after 3 attempts, LLM failure → retry → extracted, invoice v1 → v2 gives exactly 2 changed + 3 carried over, chains across 3 versions, superseded versions skipped.
+- **Extraction and web unit tests:** prompt/schema building, error mapping, eval scoring, UI grouping and polling logic.
+
+Tests never call the real LLM; they use a fake provider.
+
+---
+
+## 7. Cut for time, and what's next
+
+**Cut:**
+- Auth and multiple users. Reviews record what and when, not who.
+- A side pane with the document text and the quote highlighted, and rendering the PDF itself. Each value shows its quote instead.
+- Version-history, parsed-text and value-history endpoints. `GET /documents/:id?version=n` covers what the UI needs.
+- Typed value storage and per-type value parsing (values are text).
+- The planned `chaos.sh` script (kill worker + `FLUSHALL` against the running stack). The same scenarios are covered by the worker integration tests and were checked by hand on compose.
+- OCR for scanned PDFs (they fail as `no_text`), SSE, and deployment.
+- The UI list shows the first 100 documents; the API itself is keyset-paginated.
+
+**Next:**
+1. The chaos script in CI against the compose stack.
+2. The highlighted-text side pane.
+3. Switch the default model to Haiku once the eval set has harder cases.
+4. Grow the eval set from reviewer corrections (they're labelled data).
+
+---
+
+## 8. Eval results
+
+`pnpm eval` runs the three fixtures through the real LLM and checks every field against `packages/extraction/eval/expected-values.json` (including that `median_household_income` comes back as a gap). Run on 2026-11-28:
+
+| Model | Fields correct | Cost (3 docs) | Time |
+|---|---|---|---|
+| Claude Sonnet 5.5 (default) | 16 / 16 | $0.0203 | 7.7 s |
+| Claude Haiku 5.5 | 16 / 16 | $0.0015 | 15.2 s |
+
+Both models are perfect on these fixtures, so the eval doesn't separate them yet; the fixtures are easy, one page each. Haiku is about 13× cheaper and about 2× slower.
+
+---
+
+## 9. At 10,000 documents
+
+**The schema isn't the bottleneck.** Measured on Postgres 17 with synthetic data (`EXPLAIN ANALYZE`): the detail page takes 0.08 ms and the list page with progress counts 0.7 ms, at both 10k and 1M documents. Details in [ARCHITECTURE.md §11](ARCHITECTURE.md#11-at-10000-documents-and-beyond).
+
+What would change:
+- **LLM throughput and cost.** 10k documents at ~10 s each is ~28 hours one at a time. Raise worker concurrency, use BullMQ's rate limiter for provider limits, track spend per document, and use Haiku.
+- **Storage.** Move PDFs to object storage (S3/GCS) and `parsed_text` to its own table.
+- **`llm_calls` grows fastest.** Partition by month and archive raw responses.
+- **Progress counts.** Keep the list query in raw SQL, or store counts on the version row.
+- **Search by field value** is the weak spot of one generic values table (~5 ms at 1M). If it becomes a feature, add per-type materialized views.
+- **Prompt regressions.** With more document types, run the eval on every prompt change, using corrected reviews as test cases.
