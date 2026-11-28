@@ -11,7 +11,8 @@
     "lint": "turbo run lint",
     "typecheck": "turbo run typecheck",
     "test": "turbo run test",
-    "test:integration": "turbo run test:integration"
+    "test:integration": "turbo run test:integration",
+    "db:demo": "pnpm --filter @extractor/db db:demo"
   },
   "devDependencies": {
     "turbo": "^2",

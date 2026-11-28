@@ -42,6 +42,7 @@ Workspace packages are named `@extractor/<dir>` (e.g. `@extractor/core`).
 - One test: `pnpm --filter @extractor/core exec vitest run src/index.test.ts -t "<name>"` (Vitest everywhere).
 - `pnpm test:integration`: Testcontainers suites (needs Docker, uncached). `apps/api` runs `*.int.test.ts` against a migrated, seeded `postgres:17`; `pnpm test` excludes them.
 - Prisma client: `pnpm --filter @extractor/db db:generate` (output in `packages/db/src/generated`).
+- `pnpm db:demo` (dev only, after `pnpm build`, with `DATABASE_URL` from `.env`): fills the 3 seeded v1 documents with fake extraction results and real quotes, bypassing the worker. Safe to rerun; compose never runs it.
 - Running apps on the host (`pnpm dev`): copy `.env.example` to `.env`; it points at compose's Postgres/Redis host ports.
 
 ## Conventions
@@ -52,6 +53,7 @@ Workspace packages are named `@extractor/<dir>` (e.g. `@extractor/core`).
 - Tests: unit tests for `packages/core`; integration tests with Testcontainers for coordination (duplicates, fencing, `FLUSHALL`, supersede, carry-over).
 
 ## Git workflow
+- **Never commit, push or open a PR without the user's explicit approval**, even when the task names a branch or PR. Finish the work, show the changes and checks, then ask.
 - Never commit to `main`. One branch per **substantial** unit of work (e.g. a whole layer or feature, not a single file). Merge through PRs.
 - Push to `origin` (`omariut/ai-document-extractor`) and open PRs against its `main`. **Never** push or open PRs against `upstream` (Lomi-Labs).
 - Don't merge PRs; the user merges.

@@ -15,7 +15,8 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "test": "vitest run",
-    "db:seed": "node dist/seed.js"
+    "db:seed": "node dist/seed.js",
+    "db:demo": "node dist/demo.js"
   },
   "dependencies": {
     "@extractor/core": "workspace:*",
