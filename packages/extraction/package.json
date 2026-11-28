@@ -14,7 +14,8 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "test": "vitest run",
-    "extract": "tsx --env-file-if-exists=../../.env src/cli.ts"
+    "extract": "tsx --env-file-if-exists=../../.env src/cli.ts",
+    "eval": "tsx --env-file-if-exists=../../.env src/eval.ts"
   },
   "dependencies": {
     "@extractor/core": "workspace:*",
