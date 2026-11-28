@@ -336,7 +336,7 @@ A retry, a crash recovery or a double-clicked retry can only ever produce one se
 
 ## 6. Re-extraction and carry-over
 
-**The baseline** is the most recent *earlier* version of the document that has an `extracted` extraction. It's read inside the commit transaction (under the document-row lock), so a review made on the baseline while the new version was extracting is included.
+**The baseline** is the most recent *earlier* version of the document that has an `extracted` extraction. It's read inside the commit transaction (under the document-row lock), so it sees every review committed before the new version was uploaded. After that, reviews on older versions return `409`, so the baseline can't change while the new version is extracting.
 
 **Matching** pairs each new value with the baseline value for the same `field_definition_id`:
 
@@ -376,11 +376,11 @@ A retry, a crash recovery or a double-clicked retry can only ever produce one se
 | `POST /documents/:id/versions` | multipart `file` → `202`. Supersedes any in-flight extraction. |
 | `GET /documents` | List: type, title, current version, status, progress counts. Keyset paginated. |
 | `GET /documents/:id?version=n` | Current version (or version `n`), status, error if failed, and values. Each value includes `field_key`, `label`, `data_type`, value, evidence and offsets, `gap_reason`, `change_kind`, derived review state, latest review, and the previous value and its review if changed. |
-| `GET /documents/:id/versions` | Version history with each version's extraction status. |
-| `GET /documents/:id/versions/:n/text` | Parsed text for highlighting. |
+| ~~`GET /documents/:id/versions`~~ | Cut: versions are numbered 1..`currentVersion`, so the UI builds its switcher from that and reads each one with `?version=n`. |
+| ~~`GET /documents/:id/versions/:n/text`~~ | Cut, with the side pane (§8). |
 | `POST /documents/:id/retry` | Retry a `failed` current version → `202 { document }` (status `queued`). `409` if the current version isn't failed, `404` for an unknown document. |
 | `POST /values/:id/review` | `{ action: 'approve' }` or `{ action: 'correct', value, note? }` → `201 { review }`. `value` is a non-empty string (`400` otherwise). Adds a new row; never edits one. `409` if the value isn't on the current version, `404` for an unknown value. |
-| `GET /values/:id/history` | All reviews for the value plus its chain of earlier values across versions. |
+| ~~`GET /values/:id/history`~~ | Cut: each value already returns its previous value and that value's latest review; older versions stay readable with `?version=n`. The full chain is in the database (`previous_value_id`, `carried_from_review_id`). |
 | `GET /documents/:id/progress` | `{ pending, approved, corrected, carriedOver, gaps }` for the current version. JSON keys are camelCase throughout. |
 
 **Document status** is the status of the current version's latest extraction: `queued | extracting | extracted | failed`.
@@ -402,9 +402,9 @@ A retry, a crash recovery or a double-clicked retry can only ever produce one se
    1. Changed values, showing the previous value and its review next to the new value.
    2. Pending values.
    3. Gaps, with their reasons.
-3. **Done section** (collapsed): approved, corrected and carried-over values. Carried-over values have a badge with a link to the original review.
+3. **Done section** (collapsed): approved, corrected and carried-over values. Carried-over values have a badge saying what was carried (approved or corrected).
 4. **Each row** shows the label, the value (or the corrected value with the original struck through), the evidence quote, and Approve / Correct buttons. Correct opens a text input, pre-filled with the current value and showing the data type's format hint, plus an optional note.
-5. **Side pane:** the parsed text of *that* version, with the selected value's evidence highlighted using its offsets.
+5. ~~**Side pane:** the parsed text of *that* version, with the selected value's evidence highlighted.~~ Cut: the quote is shown on each card, and highlighting is a nice-to-have in the brief.
 
 ---
 
@@ -445,7 +445,8 @@ A retry, a crash recovery or a double-clicked retry can only ever produce one se
 - Auth and multiple users.
 - Typed value storage. Values and corrections are text, and `data_type` is just a format hint (§3.1, §3.4). Next step: typed columns or a parsed shadow column, if cross-document numeric queries or stricter correction validation are ever needed.
 - Checking that the value appears in its evidence, and parsing values per type. The required defense, verbatim evidence, stays.
-- Rendering the PDF itself (the parsed text is shown instead).
+- Rendering the PDF itself, and the parsed-text side pane with highlighting (each card shows its quote).
+- Version-history, parsed-text and value-history endpoints (§7). The detail endpoint with `?version=n` covers what the UI needs.
 - SSE.
 - OCR (the fixtures have real text layers).
 - Deployment, unless time remains.
