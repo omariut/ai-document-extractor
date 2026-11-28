@@ -53,6 +53,7 @@ Workspace packages are named `@extractor/<dir>` (e.g. `@extractor/core`).
 - Tests: unit tests for `packages/core`; integration tests with Testcontainers for coordination (duplicates, fencing, `FLUSHALL`, supersede, carry-over).
 
 ## Git workflow
+- **Never commit, push or open a PR without the user's explicit approval**, even when the task names a branch or PR. Finish the work, show the changes and checks, then ask.
 - Never commit to `main`. One branch per **substantial** unit of work (e.g. a whole layer or feature, not a single file). Merge through PRs.
 - Push to `origin` (`omariut/ai-document-extractor`) and open PRs against its `main`. **Never** push or open PRs against `upstream` (Lomi-Labs).
 - Don't merge PRs; the user merges.
