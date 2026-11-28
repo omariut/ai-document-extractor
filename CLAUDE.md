@@ -5,10 +5,10 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 Working notes for Claude Code in this repo. Keep this file short; the design lives in `ARCHITECTURE.md`.
 
 ## What this is
-Take-home for Lomi Labs (brief: `README.md`, due **2026-11-28 23:59 UTC**). PDFs → LLM extraction with verbatim evidence → human review → re-extraction with review carry-over. Single user, no auth, no reviewer identity: keep it simple.
+Take-home for Lomi Labs (brief: `README.md` at commit `c207d74`, due **2026-11-28 23:59 UTC**). PDFs → LLM extraction with verbatim evidence → human review → re-extraction with review carry-over. Single user, no auth, no reviewer identity: keep it simple.
 
 ## Read first
-- `README.md`: the brief. Requirements marked "we test them" are non-negotiable.
+- `README.md`: the project README for a new engineer (run it, layout, schema, coordination, decisions, cuts, eval). The original brief is `git show c207d74:README.md`; requirements marked "we test them" are non-negotiable.
 - `ARCHITECTURE.md`: the agreed design (schema, coordination, carry-over, API, UI). If code and that doc disagree, fix one of them in the same PR.
 - `fixtures/`: sample PDFs, `documents.json` (seed v1 only), `expected-fields.json` (source for `field_definitions`).
 
