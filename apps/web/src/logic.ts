@@ -1,5 +1,5 @@
 // Pure UI logic, kept out of components so it can be unit-tested.
-import type { ExtractedValue, ExtractionStatus, Progress } from "@extractor/contracts";
+import type { DocumentSummary, ExtractedValue, ExtractionStatus, Progress } from "@extractor/contracts";
 
 export const POLL_MS = 2000;
 
@@ -59,4 +59,46 @@ export function reviewText(review: ExtractedValue["latestReview"]): string {
 /** Version numbers for the switcher, newest first (versions are numbered 1..current). */
 export function versionNumbers(current: number): number[] {
   return Array.from({ length: current }, (_, i) => current - i);
+}
+
+/** One status per list row: the extraction state, then the review state once extracted. */
+export type RowStatus = "queued" | "extracting" | "failed" | "review_pending" | "reviewed";
+
+export function rowStatus(doc: DocumentSummary): RowStatus {
+  if (doc.status !== "extracted") return doc.status;
+  return doc.progress.pending > 0 ? "review_pending" : "reviewed";
+}
+
+export type LibraryTab = "all" | "review" | "failed";
+
+/** An extracted document with at least one unreviewed field. */
+export function needsReview(doc: DocumentSummary): boolean {
+  return doc.status === "extracted" && doc.progress.pending > 0;
+}
+
+/** Documents shown under a tab, narrowed by a case-insensitive title/type search. */
+export function filterDocuments(docs: readonly DocumentSummary[], tab: LibraryTab, search: string): DocumentSummary[] {
+  const q = search.trim().toLowerCase();
+  return docs.filter(
+    (d) =>
+      (tab === "all" || (tab === "review" ? needsReview(d) : d.status === "failed")) &&
+      (!q || d.title.toLowerCase().includes(q) || d.type.toLowerCase().includes(q)),
+  );
+}
+
+export interface LibraryStats {
+  total: number;
+  needsReview: number;
+  failed: number;
+  extracted: number;
+}
+
+export function libraryStats(docs: readonly DocumentSummary[]): LibraryStats {
+  const stats: LibraryStats = { total: docs.length, needsReview: 0, failed: 0, extracted: 0 };
+  for (const d of docs) {
+    if (d.status === "failed") stats.failed++;
+    if (d.status === "extracted") stats.extracted++;
+    if (needsReview(d)) stats.needsReview++;
+  }
+  return stats;
 }
