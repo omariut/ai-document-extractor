@@ -28,8 +28,8 @@ Without a key, the seeded documents end up `failed` with `llm_not_configured`. T
 
 ### What to click first
 
-1. Open http://localhost:3000. The three documents go `queued` → `extracting` → `extracted` within a few seconds.
-2. Open the **invoice**. Each value sits beside the quote it came from. Approve a few and correct one (with a note).
+1. Open http://localhost:3000. Each row's **Status** goes `Queued` → `Extracting` → `Review pending · 5 fields` within a few seconds.
+2. Open the **invoice**. Each value sits beside the quote it came from. Approve a few and correct one (with a note). A correction must fit the field's type: try `abc` for `total_amount` and Save stays disabled with the expected format.
 3. Open the **market report**. `median_household_income` isn't in the document, so it shows as a gap with its reason.
 4. Back on the list, use **Upload new version** on the invoice and pick `fixtures/documents/invoice-001.v2.pdf`.
 5. Open the invoice again. **Exactly two values need review** (`due_date` and `total_amount`), each showing the old value and its review beside the new one. The other three are marked **carried over** and keep your approvals and correction. The version switcher shows v1, read-only.
@@ -102,6 +102,7 @@ document ─1:N─► document_version ─1:N─► extraction ─1:N─► llm_
 - **Every requested field gets a value row.** A gap is a row with `value = null` and a `gap_reason`, never a missing row.
 - **Reviews are append-only.** A correction is a new review row beside the value; the LLM's value is never changed. The UI shows `corrected ?? extracted`. Review state (`pending`, `approved`, `corrected`, `carried_over`) is derived from the latest review, never stored.
 - **Values are stored as text.** `data_type` (`string | date | money | number | percent`) is a format hint for the prompt and the UI. Typed columns were designed and dropped: nothing in the brief needs them, and the evidence check works on text.
+- **Corrections are checked against the data type.** `checkValue` in `packages/core` accepts the hint's format plus small slips (thousands commas, a lowercase currency code, a trailing `%`) and stores the value in the same format the LLM is asked for, so corrected and extracted values compare alike. A date must be a real date. The API rejects anything else with `400 invalid_value`; the review form runs the same check before Save and uses a date picker for dates.
 
 ---
 
@@ -143,6 +144,7 @@ document ─1:N─► document_version ─1:N─► extraction ─1:N─► llm_
 | New version while the old one is extracting? | **Supersede.** The new version becomes current; the old extraction is marked `superseded`, and if its worker finishes anyway, the fenced commit discards the result. | The newest upload wins and nobody reviews a stale version. The superseded version stays stored. |
 | What does "unchanged" mean? | Same normalized value **and** the previous version's quote still appears verbatim in the new text (at least 8 characters). | It compares content, not position, so text shifting around doesn't matter. It doesn't need the LLM to pick the same quote twice. It errs toward re-review, never toward carrying over a wrong approval. Gaps never carry over. |
 | Store parsed text or re-parse? | **Store it** on the version, written once. | Version N's evidence and highlighting always use N's exact text. |
+| One status or two on the list? | **One Status column:** `Queued`, `Extracting`, `Failed`, `Review pending · N fields` (links to the document, with a gap count) or `All reviewed`. | Extraction status and review progress answer one question: what does this document need from me? Review state only exists once it's extracted. The header counts total documents, files to review and failed extractions. |
 | Poll, stream or refresh? | **Poll every 2 s, only while a visible document is `queued` or `extracting`.** | Status changes a few times per document, for a single user. SSE would add pub/sub and reconnect logic for nothing. |
 | Where do retries live? | **Postgres.** BullMQ has `attempts: 1`; LangChain's built-in retries handle transient LLM errors inside the job. | One place owns retry state, and it survives a Redis flush. |
 | Reviews on an old version? | **Rejected with `409`.** Old versions stay readable. | Carry-over reads the baseline under a lock; allowing edits to it would race. |
@@ -156,10 +158,10 @@ document ─1:N─► document_version ─1:N─► extraction ─1:N─► llm_
 
 What's most likely to break is tested hardest:
 
-- **`core` unit tests:** evidence matching (line breaks, an invented quote becomes a gap), value comparison, the carry-over matrix.
-- **API integration tests** (Testcontainers Postgres): uploads, supersede under concurrency, read endpoints, reviews (`409` on old versions), retry, enqueue after the response.
+- **`core` unit tests:** evidence matching (line breaks, an invented quote becomes a gap), value comparison, the carry-over matrix, correction checks per data type.
+- **API integration tests** (Testcontainers Postgres): uploads, supersede under concurrency, read endpoints, reviews (`409` on old versions, `400 invalid_value` for a correction that doesn't fit its type), retry, enqueue after the response.
 - **Worker integration tests** (Testcontainers Postgres + Redis, fake LLM): duplicate delivery gives one set of values, a zombie worker's commit is rejected, `FLUSHALL` recovery, expired lease requeued then failed after 3 attempts, LLM failure → retry → extracted, invoice v1 → v2 gives exactly 2 changed + 3 carried over, chains across 3 versions, superseded versions skipped.
-- **Extraction and web unit tests:** prompt/schema building, error mapping, eval scoring, UI grouping and polling logic.
+- **Extraction and web unit tests:** prompt/schema building, error mapping, eval scoring, UI grouping, polling, row status, tab and search logic.
 
 Tests never call the real LLM; they use a fake provider.
 
@@ -171,7 +173,7 @@ Tests never call the real LLM; they use a fake provider.
 - Auth and multiple users. Reviews record what and when, not who.
 - A side pane with the document text and the quote highlighted, and rendering the PDF itself. Each value shows its quote instead.
 - Version-history, parsed-text and value-history endpoints. `GET /documents/:id?version=n` covers what the UI needs.
-- Typed value storage and per-type value parsing (values are text).
+- Typed value storage, and type checks on the LLM's own values (values are text; only reviewer corrections are checked).
 - The planned `chaos.sh` script (kill worker + `FLUSHALL` against the running stack). The same scenarios are covered by the worker integration tests and were checked by hand on compose.
 - OCR for scanned PDFs (they fail as `no_text`), SSE, and deployment.
 - The UI list shows the first 100 documents; the API itself is keyset-paginated.
